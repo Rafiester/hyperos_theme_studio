@@ -6,15 +6,15 @@
 
 **An independent Windows desktop application for inspecting, extracting, previewing, and editing Xiaomi HyperOS `.bak` theme backups and `.mtz` theme packages.**
 
+[![Release](https://img.shields.io/badge/release-v0.6.9-f59e0b)](https://github.com/Rafiester/hyperos_theme_studio/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078d4)
-![Stack](https://img.shields.io/badge/stack-Tauri%20v2%20%7C%20Rust%20%7C%20React%20%7C%20TypeScript-f59e0b)
-![Version](https://img.shields.io/badge/version-0.6.9-27272a)
+![Stack](https://img.shields.io/badge/stack-Tauri%20v2%20%7C%20Rust%20%7C%20React%20%7C%20TypeScript-52525b)
 ![Status](https://img.shields.io/badge/status-feature--complete%20desktop%20scope-22c55e)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-2563eb)](LICENSE)
 
-Derived from [Mi Theme Studio](https://github.com/JMJAJ/mi-theme-studio) by **JMJAJ** · Forked and maintained by **Rafiester**
+Derived from [Mi Theme Studio](https://github.com/JMJAJ/mi-theme-studio) by **JMJAJ** · Forked and maintained by **Rafiester** · Source-available, noncommercial desktop project
 
-[Overview](#overview) · [Screenshots](#screenshots) · [Features](#features) · [Supported Formats](#supported-formats) · [Important Limitations](#important-limitations) · [Getting Started](#getting-started) · [Architecture](#architecture) · [Building from Source](#building-from-source)
+[Download v0.6.9](https://github.com/Rafiester/hyperos_theme_studio/releases/latest) · [Overview](#overview) · [Screenshots](#screenshots) · [Features](#features) · [Supported Formats](#supported-formats) · [Important Limitations](#important-limitations) · [Installation](#installation) · [Getting Started](#getting-started) · [Architecture](#architecture) · [Building from Source](#building-from-source)
 
 </div>
 
@@ -22,7 +22,7 @@ Derived from [Mi Theme Studio](https://github.com/JMJAJ/mi-theme-studio) by **JM
 
 ## Overview
 
-**HyperOS Theme Studio** is an independent desktop theme inspection, extraction, preview, and visual asset editing toolkit built on top of [Mi Theme Studio](https://github.com/JMJAJ/mi-theme-studio) (`v0.6.9`).
+HyperOS Theme Studio is an independent, noncommercial desktop project based on [Mi Theme Studio](https://github.com/JMJAJ/mi-theme-studio) (`v0.6.9`) by **JMJAJ**. This fork extends the original application with Xiaomi Theme Manager backup inspection, resource extraction, persistent asset editing, interactive previews, and a redesigned desktop workspace.
 
 While Mi Theme Studio focuses on creating and editing `.mtz` theme packages, HyperOS devices store installed Theme Manager libraries inside uncompressed MIUI/Android backup containers (`.bak`) containing nested `.mrm` metadata records, `.mrc` component archives, embedded previews, and `.mra` rights records. HyperOS Theme Studio adds native, file-backed `.bak` inspection, multi-theme browsing, resource extraction, non-destructive visual draft editing, and interactive simulated phone previews while preserving Mi Theme Studio's complete `.mtz` authoring workflow.
 
@@ -144,19 +144,21 @@ The measurements below were collected on a Windows x64 workstation against authe
 
 ## Installation
 
-Builds are produced via the repository's Windows GitHub Actions workflow (`.github/workflows/build-windows.yml`) as two unsigned Windows x64 artifacts:
+Download the latest unsigned Windows x64 binaries from the [**GitHub Releases page**](https://github.com/Rafiester/hyperos_theme_studio/releases/latest) ([`v0.6.9`](https://github.com/Rafiester/hyperos_theme_studio/releases/tag/v0.6.9)):
 
-1. **Windows Portable ZIP (`HyperOS Theme Studio_0.6.9_x64-portable.zip`)**
-   - Extract the archive to a writable folder.
-   - Launch `HyperOS Theme Studio.exe`.
-   - The bundled `scrcpy/` directory (containing `scrcpy` and `adb`) must remain next to the executable for device mirroring and ADB features.
-2. **Windows NSIS Installer (`HyperOS Theme Studio_0.6.9_x64-setup.exe`)**
-   - Run the installer (installs per-user under `%LOCALAPPDATA%` without requiring administrator elevation).
-   - Preserves upgrade compatibility with existing `dev.mitheme.studio` user data and settings.
+1. **Windows NSIS Installer ([`HyperOS-Theme-Studio-0.6.9-x64-Setup.exe`](https://github.com/Rafiester/hyperos_theme_studio/releases/download/v0.6.9/HyperOS-Theme-Studio-0.6.9-x64-Setup.exe))**
+   - Installs per-user under `%LOCALAPPDATA%` without requiring administrator elevation.
+   - Installs `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses/`, and `scrcpy/` alongside the executable, and preserves compatibility with existing `dev.mitheme.studio` settings.
+2. **Windows Portable ZIP ([`HyperOS-Theme-Studio-0.6.9-x64-Portable.zip`](https://github.com/Rafiester/hyperos_theme_studio/releases/download/v0.6.9/HyperOS-Theme-Studio-0.6.9-x64-Portable.zip))**
+   - Extract the entire archive to a writable folder before launching `HyperOS Theme Studio.exe`.
+   - Keep the bundled `scrcpy/`, `licenses/`, `LICENSE`, and `THIRD_PARTY_NOTICES.md` files alongside the executable.
+3. **Integrity Verification & LGPL Corresponding Source**
+   - Verify downloads against [`SHA256SUMS.txt`](https://github.com/Rafiester/hyperos_theme_studio/releases/download/v0.6.9/SHA256SUMS.txt).
+   - Corresponding source code for the bundled LGPL-2.1+ runtime DLLs (`FFmpeg 7.1.1`, `libusb 1.0.29`, plus statically linked `dav1d 1.5.0` and `scrcpy v3.3.1` build scripts) is published alongside the release in [`HyperOS-Theme-Studio-0.6.9-LGPL-Corresponding-Source.zip`](https://github.com/Rafiester/hyperos_theme_studio/releases/download/v0.6.9/HyperOS-Theme-Studio-0.6.9-LGPL-Corresponding-Source.zip).
 
 **Requirements & Unsigned Build Notice:**
 - Requires **Windows 10/11 (64-bit)** and the **Microsoft Edge WebView2 Runtime** (preinstalled on Windows 11).
-- Builds are **unsigned** (`Authenticode: NotSigned`) and ship with auto-updating disabled. Windows SmartScreen may prompt before first launch; verify artifact SHA-256 checksums before running.
+- Windows builds are **unsigned** (`Authenticode: NotSigned`) and ship with auto-updating disabled. Windows SmartScreen may prompt before first launch; verify SHA-256 checksums before running.
 
 ---
 
@@ -302,13 +304,15 @@ cargo build --release --locked --manifest-path src-tauri/Cargo.toml --bin bak-ex
 
 ## Credits and Licensing
 
-- **Upstream Project**: Derived from [**Mi Theme Studio**](https://github.com/JMJAJ/mi-theme-studio) (`v0.6.9`) by **JMJAJ**. All `.mtz` editing, validation, MAML tooling, Theme Store client, and ADB/`scrcpy` foundations are inherited from upstream.
-- **Fork Contributions**: Native `.bak` inspection, file-backed large-backup support, non-destructive draft editing and `.mtsdraft` persistence, batch replacement and cross-theme mixing, Changes workspace, simulated HyperOS previews, Graphite & Amber shell redesign, HyperOS Theme Studio branding, and controlled `.bak` integrity/rights research were developed by **Rafiester**.
-- **License**: Distributed under the [**PolyForm Noncommercial License 1.0.0**](LICENSE).
-- **Required Notice**: `Copyright (c) 2026 JMJAJ (https://github.com/JMJAJ/mi-theme-studio)`
-- **Third-Party Notices**: See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+HyperOS Theme Studio is an independent, noncommercial desktop project based on [**Mi Theme Studio**](https://github.com/JMJAJ/mi-theme-studio) (`v0.6.9`) by **JMJAJ**. This fork extends the original application with Xiaomi Theme Manager backup inspection, resource extraction, persistent asset editing, interactive previews, and a redesigned desktop workspace.
 
-HyperOS Theme Studio is an independent noncommercial project and is not affiliated with, endorsed by, or sponsored by Xiaomi.
+- **Upstream Author**: **JMJAJ** — all `.mtz` editing, validation, MAML tooling, Theme Store client, and ADB/`scrcpy` foundations are inherited from Mi Theme Studio.
+- **Fork Maintainer**: **Rafiester** — native `.bak` inspection, file-backed large-backup support, non-destructive draft editing and `.mtsdraft` persistence, batch replacement and cross-theme mixing, Changes workspace, simulated HyperOS previews, Graphite & Amber shell redesign, HyperOS Theme Studio branding, and controlled `.bak` integrity/rights research.
+- **License**: Distributed as free, noncommercial, source-available software under the [**PolyForm Noncommercial License 1.0.0**](LICENSE) (<https://polyformproject.org/licenses/noncommercial/1.0.0>). It is **not** OSI-approved open-source software and may not be used for commercial purposes.
+- **Required Notice**: `Required Notice: Copyright (c) 2026 JMJAJ (https://github.com/JMJAJ/mi-theme-studio)`
+- **Third-Party Notices & License Texts**: See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and the [`licenses/`](licenses/) directory. Third-party components retain their respective licenses (including Apache-2.0, LGPL-2.1-or-later, MPL-2.0, zlib, BSD, MIT, ISC, and SIL OFL 1.1).
+
+This project is not affiliated with, endorsed by, or sponsored by Xiaomi Corporation. Xiaomi, MIUI, HyperOS, and related trademarks belong to their respective owners.
 
 ---
 

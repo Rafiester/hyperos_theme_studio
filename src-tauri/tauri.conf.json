@@ -31,8 +31,12 @@
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": false,
+    "licenseFile": "../LICENSE",
     "resources": {
-      "resources/scrcpy/": "scrcpy/"
+      "resources/scrcpy/": "scrcpy/",
+      "../LICENSE": "LICENSE",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../licenses/": "licenses/"
     },
     "targets": ["nsis"],
     "publisher": "Rafiester",

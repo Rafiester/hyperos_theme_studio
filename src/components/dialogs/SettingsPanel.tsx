@@ -620,14 +620,18 @@ function About() {
         <UpdatesRow />
       </Group>
       <Group title="Identity & attribution">
-        <Row title="Independent fork" description="Developed and maintained by Rafiester. Not affiliated with or endorsed by Xiaomi; contains no Xiaomi application code or proprietary theme assets." />
+        <Row title="Independent fork" description="Developed and maintained by Rafiester as an independent, noncommercial project. Not affiliated with, endorsed by, or sponsored by Xiaomi Corporation." />
         <Row title="Upstream project" description="Based on Mi Theme Studio by JMJAJ (Required Notice: Copyright (c) 2026 JMJAJ).">
           <button type="button" className="btn btn-sm" onClick={() => void openUrl('https://github.com/JMJAJ/mi-theme-studio')}>
             <ExternalLink /> JMJAJ/mi-theme-studio
           </button>
         </Row>
-        <Row title="License" description="PolyForm Noncommercial License 1.0.0. Required Notice: Copyright (c) 2026 JMJAJ (https://github.com/JMJAJ/mi-theme-studio)." />
-        <Row title="Third-party notices" description={`Bundled scrcpy ${mirror?.version ?? ''} by Genymobile (Apache-2.0) with adb (Apache-2.0), FFmpeg and libusb (LGPL-2.1+), SDL2 (zlib), plus React, Tauri, CodeMirror, and Lucide. Notices are in LICENSE and the scrcpy folder next to the app.`} />
+        <Row title="License" description="PolyForm Noncommercial License 1.0.0 (https://polyformproject.org/licenses/noncommercial/1.0.0). Required Notice: Copyright (c) 2026 JMJAJ (https://github.com/JMJAJ/mi-theme-studio).">
+          <button type="button" className="btn btn-sm" onClick={() => void openUrl('https://polyformproject.org/licenses/noncommercial/1.0.0')}>
+            <ExternalLink /> License terms
+          </button>
+        </Row>
+        <Row title="Third-party notices" description={`Bundled scrcpy ${mirror?.version ?? '3.3.1'} (Apache-2.0) with adb r36.0.0 (Apache-2.0), FFmpeg 7.1.1 & libusb 1.0.29 (LGPL-2.1+), dav1d 1.5.0 (BSD-2-Clause), SDL2 2.32.8 (zlib), plus React, Tauri, CodeMirror, DM Sans, and Lucide. Full texts and notices are in LICENSE, THIRD_PARTY_NOTICES.md, licenses/, and scrcpy/NOTICE.txt next to the app.`} />
       </Group>
       <Changelog />
     </>

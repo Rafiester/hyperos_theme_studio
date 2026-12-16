@@ -31,11 +31,30 @@ const KEEP = [
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const target = path.join(root, 'src-tauri', 'resources', 'scrcpy');
 const marker = path.join(target, 'VERSION');
+const noticeHeader =
+  `scrcpy ${VERSION} by Genymobile and Romain Vimont (bundled unmodified from ${ZIP_URL}, SHA-256 ${ZIP_SHA256})\n` +
+  `\n` +
+  `Bundled runtime components and licenses:\n` +
+  `- scrcpy ${VERSION} (scrcpy.exe, scrcpy-server, icon.png): Apache License 2.0 (see below and ../licenses/Apache-2.0.txt)\n` +
+  `- Android SDK Platform-Tools r36.0.0 (adb.exe, AdbWinApi.dll, AdbWinUsbApi.dll): Apache License 2.0 (../licenses/Apache-2.0.txt)\n` +
+  `- FFmpeg 7.1.1 (avcodec-61.dll, avformat-61.dll, avutil-59.dll, swresample-5.dll): LGPL-2.1-or-later (../licenses/LGPL-2.1.txt)\n` +
+  `  Includes statically linked dav1d 1.5.0 (BSD-2-Clause, ../licenses/BSD-2-Clause.txt) and zlib (../licenses/ZLIB.txt).\n` +
+  `- libusb 1.0.29 (libusb-1.0.dll): LGPL-2.1-or-later (../licenses/LGPL-2.1.txt)\n` +
+  `- SDL2 2.32.8 (SDL2.dll): zlib License (../licenses/ZLIB.txt)\n` +
+  `\n` +
+  `LGPL-2.1+ Corresponding Source & Relinking Notice:\n` +
+  `FFmpeg and libusb DLLs are dynamically loaded by scrcpy.exe (invoked as a separate subprocess) and may be replaced by users.\n` +
+  `Corresponding source code (ffmpeg-7.1.1, libusb-1.0.29, dav1d-1.5.0, and scrcpy v3.3.1 build scripts) is published alongside the\n` +
+  `HyperOS Theme Studio release at https://github.com/Rafiester/hyperos_theme_studio/releases/tag/v0.6.9\n` +
+  `See ../THIRD_PARTY_NOTICES.md for full upstream URLs, SHA-256 digests, and license texts.\n\n`;
 
 const current = await readFile(marker, 'utf8').catch(() => '');
 if (current.trim() === VERSION && (await stat(path.join(target, 'scrcpy.exe')).catch(() => null))) {
-  console.log(`scrcpy ${VERSION} already present`);
-  process.exit(0);
+  const existingNotice = await readFile(path.join(target, 'NOTICE.txt'), 'utf8').catch(() => '');
+  if (existingNotice.startsWith(noticeHeader)) {
+    console.log(`scrcpy ${VERSION} already present`);
+    process.exit(0);
+  }
 }
 
 async function download(url) {
@@ -66,9 +85,7 @@ for (const name of KEEP) await cp(path.join(extracted, name), path.join(target, 
 const license = await download(LICENSE_URL);
 await writeFile(
   path.join(target, 'NOTICE.txt'),
-  `scrcpy ${VERSION} by Genymobile and contributors, ${ZIP_URL}\n` +
-    `Bundled unmodified. scrcpy and adb: Apache License 2.0. FFmpeg (avcodec, avformat, avutil, swresample): LGPL 2.1+. SDL2: zlib. libusb: LGPL 2.1+.\n\n` +
-    license.toString('utf8'),
+  noticeHeader + license.toString('utf8'),
 );
 await writeFile(marker, VERSION + '\n');
 await rm(work, { recursive: true, force: true });
