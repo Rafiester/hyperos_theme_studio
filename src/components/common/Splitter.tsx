@@ -9,20 +9,27 @@ interface SplitterProps {
   direction?: 1 | -1;
   onChange: (value: number) => void;
   label: string;
+  controls?: string;
 }
 
 /** Accessible resize handle (pointer drag + arrow keys). */
-export function Splitter({ orientation, value, min, max, direction = 1, onChange, label }: SplitterProps) {
+export function Splitter({ orientation, value, min, max, direction = 1, onChange, label, controls }: SplitterProps) {
   const start = useRef<{ pos: number; value: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const clamp = (v: number) => Math.round(Math.min(max, Math.max(min, v)));
   const vertical = orientation === 'vertical';
+  const stopDrag = () => {
+    start.current = null;
+    setDragging(false);
+    document.body.style.cursor = '';
+  };
 
   return (
     <div
       role="separator"
       aria-orientation={vertical ? 'vertical' : 'horizontal'}
       aria-label={label}
+      aria-controls={controls}
       aria-valuenow={value}
       aria-valuemin={min}
       aria-valuemax={max}
@@ -40,17 +47,15 @@ export function Splitter({ orientation, value, min, max, direction = 1, onChange
         const delta = (vertical ? event.clientX : event.clientY) - start.current.pos;
         onChange(clamp(start.current.value + delta * direction));
       }}
-      onPointerUp={() => {
-        start.current = null;
-        setDragging(false);
-        document.body.style.cursor = '';
-      }}
+      onLostPointerCapture={stopDrag}
       onDoubleClick={() => onChange(clamp((min + max) / 2))}
       onKeyDown={(event) => {
         const step = event.shiftKey ? 48 : 16;
         const grow = vertical ? 'ArrowRight' : 'ArrowDown';
         const shrink = vertical ? 'ArrowLeft' : 'ArrowUp';
-        if (event.key === grow) onChange(clamp(value + step * direction));
+        if (event.key === 'Home') onChange(min);
+        else if (event.key === 'End') onChange(max);
+        else if (event.key === grow) onChange(clamp(value + step * direction));
         else if (event.key === shrink) onChange(clamp(value - step * direction));
         else return;
         event.preventDefault();

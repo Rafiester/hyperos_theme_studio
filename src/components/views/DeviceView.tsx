@@ -15,7 +15,7 @@ const SOURCE_LABEL: Record<string, string> = {
   'user-folder': 'User folder',
   'android-sdk': 'Android SDK (default location)',
   common: 'Common location',
-  bundled: 'Bundled with Mi Theme Studio',
+  bundled: 'Bundled with HyperOS Theme Studio',
 };
 
 function stateBadge(device: DeviceEntry) {

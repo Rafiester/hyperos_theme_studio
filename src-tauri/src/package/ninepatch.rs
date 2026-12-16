@@ -214,6 +214,38 @@ fn decode_rgba(bytes: &[u8]) -> AppResult<(u32, u32, Vec<u8>)> {
     Ok((w, h, rgba))
 }
 
+pub(crate) fn inspect_experimental_png(bytes: &[u8]) -> AppResult<(u32, u32, Vec<u8>)> {
+    const MAX_EXPERIMENTAL_PIXELS: u64 = 4 * 1024 * 1024;
+    if bytes.len() > 8 * 1024 * 1024 {
+        return Err(AppError::new("limit", "The experimental PNG exceeds 8 MiB."));
+    }
+    let parsed = chunks(bytes)?;
+    let header = parsed.first().filter(|chunk| chunk.data.len() == 13)
+        .ok_or_else(|| AppError::invalid("The PNG header is malformed."))?;
+    let (width, height) = header_size(header.data);
+    if u64::from(width) * u64::from(height) > MAX_EXPERIMENTAL_PIXELS {
+        return Err(AppError::new("limit", "The experimental PNG exceeds the pixel limit."));
+    }
+    let end = parsed.last().ok_or_else(|| AppError::invalid("The PNG terminator is missing."))?;
+    let parsed_length = SIGNATURE.len() + parsed.iter().map(|chunk| chunk.raw.len()).sum::<usize>();
+    if &end.kind != b"IEND" || !end.data.is_empty() || parsed_length != bytes.len() {
+        return Err(AppError::invalid("The PNG has a missing terminator or trailing bytes."));
+    }
+    for chunk in parsed {
+        if matches!(&chunk.kind, b"npTc" | b"npLb" | b"npOl") {
+            return Err(AppError::new("bak_ninepatch", "Nine-patch assets are outside the experiment."));
+        }
+        if matches!(&chunk.kind, b"acTL" | b"fcTL" | b"fdAT") {
+            return Err(AppError::invalid("Animated PNGs are outside the experiment."));
+        }
+        let crc_start = chunk.raw.len() - 4;
+        if crc32(&[&chunk.kind, chunk.data]).to_be_bytes() != chunk.raw[crc_start..] {
+            return Err(AppError::invalid("A PNG chunk CRC is invalid."));
+        }
+    }
+    decode_rgba(bytes)
+}
+
 fn encode_rgba(w: u32, h: u32, rgba: &[u8]) -> AppResult<Vec<u8>> {
     let mut out = Vec::new();
     {
@@ -300,6 +332,9 @@ fn parse_source(w: u32, h: u32, rgba: &[u8]) -> Option<NinePatch> {
 
 pub fn read(bytes: &[u8]) -> AppResult<NinePatch> {
     let list = chunks(bytes)?;
+    if list[0].data.len() != 13 {
+        return Err(AppError::invalid("The PNG has an invalid header."));
+    }
     let (w, h) = header_size(list[0].data);
     if let Some(chunk) = list.iter().find(|c| &c.kind == b"npTc") {
         let (x_divs, y_divs, padding) = parse_nptc(chunk.data)?;
@@ -494,6 +529,10 @@ mod tests {
         let mut truncated = png.clone();
         truncated.truncate(20);
         assert!(read(&truncated).is_err());
+        let mut short_header = SIGNATURE.to_vec();
+        short_header.extend(chunk_bytes(b"IHDR", &[0; 4]));
+        short_header.extend(chunk_bytes(b"IEND", &[]));
+        assert!(read(&short_header).is_err());
     }
 }
 

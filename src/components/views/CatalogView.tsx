@@ -1248,8 +1248,8 @@ function StoreDetail({ moduleId, refreshKey, navigate }: { moduleId: string; ref
                 <Lock />
                 <span>
                   {detail.priceKnown
-                    ? `Paid ${nounOf(detail.kind)} (${formatPrice(detail.priceCents, detail.currency)}). Mi Theme Studio only downloads items the store lists as free. Buy it in Theme Manager on your phone${detail.kind === 'theme' ? ', then import it from the “On device” tab' : ''}.`
-                    : `The store did not state a price for this ${nounOf(detail.kind)}, so Mi Theme Studio will not download it. Free items are listed at zero.`}
+                    ? `Paid ${nounOf(detail.kind)} (${formatPrice(detail.priceCents, detail.currency)}). HyperOS Theme Studio only downloads items the store lists as free. Buy it in Theme Manager on your phone${detail.kind === 'theme' ? ', then import it from the “On device” tab' : ''}.`
+                    : `The store did not state a price for this ${nounOf(detail.kind)}, so HyperOS Theme Studio will not download it. Free items are listed at zero.`}
                 </span>
               </div>
             </>
@@ -1677,7 +1677,7 @@ export function CatalogView() {
               <Globe />
               <h3>Connect to the theme store?</h3>
               <p style={{ maxWidth: 520 }}>
-                Mi Theme Studio loads listings, screenshots and free theme downloads from Xiaomi’s public Theme Manager service. Requests are anonymous: they carry
+                HyperOS Theme Studio loads listings, screenshots and free theme downloads from Xiaomi’s public Theme Manager service. Requests are anonymous: they carry
                 generic client settings (region, language), never an account, device ID or your files.
               </p>
               <button className="btn btn-primary" onClick={allow}>

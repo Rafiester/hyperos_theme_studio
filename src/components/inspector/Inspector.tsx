@@ -8,6 +8,7 @@ import { setState, useStore } from '../../state/store';
 import * as A from '../../state/actions';
 import { issueIcon } from '../views/ProblemList';
 import { ZoomImage } from '../common/ZoomImage';
+import { ResourcePath } from '../common/ResourcePath';
 
 function FileDetails({ file, slot }: { file: FileInfo; slot: Slot }) {
   const validation = useStore((s) => s.validation);
@@ -17,7 +18,7 @@ function FileDetails({ file, slot }: { file: FileInfo; slot: Slot }) {
     <>
       <div className="insp-section">
         <div className="insp-title">{fileName(file.path)}</div>
-        <div className="insp-path selectable">{file.path}</div>
+        <ResourcePath path={file.path} />
       </div>
       {file.kind === 'image' && (
         <div className="insp-section">

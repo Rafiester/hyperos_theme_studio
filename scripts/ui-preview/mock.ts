@@ -1,5 +1,5 @@
 // Browser preview harness: runs the real UI with Tauri's IPC mocked, fed by
-// a fixture exported from a real theme (see vite.config.ts in this folder).
+// a synthetic or locally exported fixture (see vite.config.ts in this folder).
 // Development only; never bundled into the app.
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 
@@ -15,9 +15,9 @@ const storeHome = await fetch('/__fixture/store-home.json').then((r) => r.json()
 const storeCategories = await fetch('/__fixture/store-categories.json').then((r) => r.json()).catch(() => storeHome);
 const storeDetail = await fetch('/__fixture/store-detail.json').then((r) => r.json()).catch(() => null);
 
-const device = { serial: '595e1e14', state: 'device', model: '2510DPC44G', product: 'annibale_eea', device: 'annibale', transportId: '3' };
+const device = { serial: 'preview-device', state: 'device', model: '2510DPC44G', product: 'annibale_eea', device: 'annibale', transportId: '3' };
 const details = {
-  serial: '595e1e14',
+  serial: device.serial,
   manufacturer: 'Xiaomi',
   brand: 'POCO',
   model: '2510DPC44G',
@@ -40,7 +40,7 @@ mockWindows('main');
 mockIPC((cmd, args) => {
   switch (cmd) {
     case 'app_info':
-      return { version: '0.3.0', dataDir: 'C:/Users/me/AppData/Roaming/mi-theme-studio', recovery: null, settings: { adbPath: null, recent: [{ name: 'Glass Flower.mtz', path: 'C:/Themes/Glass Flower.mtz', openedAtMs: Date.now() }], autosaveEnabled: true, autosaveIntervalSeconds: 60, backupsEnabled: true } };
+      return { version: '0.3.0', dataDir: 'C:/Users/me/AppData/Roaming/mi-theme-studio', recovery: null, settings: { adbPath: null, recent: [{ name: 'Example Theme.mtz', path: 'C:/Themes/Example Theme.mtz', openedAtMs: Date.now() }], autosaveEnabled: true, autosaveIntervalSeconds: 60, backupsEnabled: true } };
     case 'file_text': {
       // Text files straight from the fixture, so layouts (lock screen MAML, theme_values.xml) draw here too.
       const { path } = args as { path: string };

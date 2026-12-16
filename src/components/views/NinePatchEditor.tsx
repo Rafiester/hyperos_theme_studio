@@ -4,9 +4,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, Info, Loader2, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { api, errorMessage, resourceUrl } from '../../lib/api';
+import { useStore } from '../../state/store';
 import type { FileInfo, NinePatch, Slot } from '../../lib/types';
+import { drawPatch } from '../../lib/ninePatchPreview';
 import * as A from '../../state/actions';
 import { toast } from '../../state/store';
+
+export { stretchSegments } from '../../lib/ninePatchPreview';
 
 type Range = [number, number];
 type Padding = [number, number, number, number];
@@ -24,30 +28,6 @@ export function normalizeRanges(ranges: Range[], size: number): Range[] {
     else out.push([r[0], r[1]]);
   }
   return out;
-}
-
-/** Destination sizes of each source segment when stretched to `target`. */
-export function stretchSegments(ranges: Range[], size: number, target: number) {
-  const bounds = [0, ...ranges.flat(), size].filter((v, i, all) => i === 0 || v !== all[i - 1]);
-  const segs: { from: number; to: number; stretch: boolean }[] = [];
-  for (let i = 0; i < bounds.length - 1; i++) {
-    const from = bounds[i];
-    const to = bounds[i + 1];
-    if (to > from) segs.push({ from, to, stretch: ranges.some(([a, b]) => from >= a && to <= b) });
-  }
-  const fixed = segs.filter((s) => !s.stretch).reduce((n, s) => n + s.to - s.from, 0);
-  const stretchSrc = segs.filter((s) => s.stretch).reduce((n, s) => n + s.to - s.from, 0);
-  const free = Math.max(0, target - fixed);
-  // Fixed parts shrink proportionally only when the target is smaller than them.
-  const fixedScale = target < fixed ? target / fixed : 1;
-  let at = 0;
-  return segs.map((s) => {
-    const len = s.to - s.from;
-    const out = s.stretch ? (stretchSrc ? (free * len) / stretchSrc : 0) : len * fixedScale;
-    const seg = { ...s, dest: at, destLen: out };
-    at += out;
-    return seg;
-  });
 }
 
 function Ruler({
@@ -190,14 +170,7 @@ function StretchPreview({ src, info, x, y, padding, border }: { src: string; inf
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, w, h);
     ctx.imageSmoothingEnabled = true;
-    const xs = stretchSegments(x, info.width, w);
-    const ys = stretchSegments(y, info.height, h);
-    for (const sy of ys) {
-      for (const sx of xs) {
-        if (sx.destLen <= 0 || sy.destLen <= 0) continue;
-        ctx.drawImage(image, sx.from + border, sy.from + border, sx.to - sx.from, sy.to - sy.from, sx.dest, sy.dest, sx.destLen + 0.5, sy.destLen + 0.5);
-      }
-    }
+    drawPatch(ctx, image, { width: info.width, height: info.height, xDivs: x, yDivs: y }, w, h, border, 1, ratio);
     const pad = padding ?? [x[0]?.[0] ?? 0, y[0]?.[0] ?? 0, info.width - (x[x.length - 1]?.[1] ?? info.width), info.height - (y[y.length - 1]?.[1] ?? info.height)];
     ctx.strokeStyle = 'rgba(76, 183, 130, 0.95)';
     ctx.setLineDash([4, 3]);
@@ -235,7 +208,7 @@ export function NinePatchEditor({ file, slot }: { file: FileInfo; slot: Slot }) 
   const [busy, setBusy] = useState(false);
   const [box, setBox] = useState({ w: 600, h: 400 });
   const stage = useRef<HTMLDivElement>(null);
-  const readOnly = slot === 'ref';
+  const readOnly = useStore((s) => slot === 'ref' || !!s.project?.bak);
 
   const reset = (np: NinePatch) => {
     setX(np.xDivs.map((d) => [d[0], d[1]]));
@@ -246,7 +219,7 @@ export function NinePatchEditor({ file, slot }: { file: FileInfo; slot: Slot }) 
   useEffect(() => {
     let cancelled = false;
     api
-      .ninepatchInfo(slot, file.path)
+      .ninepatchInfo(slot, file.path, file.rev)
       .then((np) => {
         if (cancelled) return;
         setInfo(np);

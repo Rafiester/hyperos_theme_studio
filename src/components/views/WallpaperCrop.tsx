@@ -4,24 +4,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Crop, Loader2 } from 'lucide-react';
-import { resourceUrl } from '../../lib/api';
+import { api, errorMessage, resourceUrl } from '../../lib/api';
 import { fileName } from '../../lib/paths';
 import type { FileInfo } from '../../lib/types';
 import * as A from '../../state/actions';
-import { useStore } from '../../state/store';
+import { toast, useStore } from '../../state/store';
 import { Modal } from '../common/Modal';
 
-const useCropRequest = create<{ path: string | null }>(() => ({ path: null }));
+const useCropRequest = create<{ path: string | null; original?: FileInfo }>(() => ({ path: null }));
 
-export function openWallpaperCrop(path: string) {
-  useCropRequest.setState({ path });
+export function openWallpaperCrop(path: string, original?: FileInfo) {
+  useCropRequest.setState({ path, original });
 }
 
 export function WallpaperCropHost() {
   const path = useCropRequest((s) => s.path);
+  const original = useCropRequest((s) => s.original);
   const file = useStore((s) => (path ? s.fileIndex.get(path) : undefined));
   if (!path || !file) return null;
-  return <WallpaperCropDialog key={`${path}:${file.rev}`} file={file} onClose={() => useCropRequest.setState({ path: null })} />;
+  return <WallpaperCropDialog key={`${path}:${file.rev}`} file={file} original={original} onClose={() => useCropRequest.setState({ path: null })} />;
 }
 
 const RATIOS: [string, number][] = [
@@ -32,10 +33,11 @@ const RATIOS: [string, number][] = [
 ];
 const FRAME_H = 440;
 
-function WallpaperCropDialog({ file, onClose }: { file: FileInfo; onClose: () => void }) {
+function WallpaperCropDialog({ file, original, onClose }: { file: FileInfo; original?: FileInfo; onClose: () => void }) {
+  const backup = useStore((s) => s.project?.bak);
   const screen = useStore((s) => (s.selectedSerial ? (s.deviceDetails[s.selectedSerial]?.screenOverride ?? s.deviceDetails[s.selectedSerial]?.screen) : null));
   const phoneRatio = screen && screen.width && screen.height ? Math.min(screen.width, screen.height) / Math.max(screen.width, screen.height) : null;
-  const [ratio, setRatio] = useState(phoneRatio ?? RATIOS[0][1]);
+  const [ratio, setRatio] = useState(original?.width && original.height ? original.width / original.height : phoneRatio ?? RATIOS[0][1]);
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [error, setError] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -52,7 +54,8 @@ function WallpaperCropDialog({ file, onClose }: { file: FileInfo; onClose: () =>
     el.src = `${resourceUrl('main', file.path, file.rev)}&crop`;
   }, [file.path, file.rev]);
 
-  const frameW = FRAME_H * ratio;
+  const frameH = Math.min(FRAME_H, 500 / ratio);
+  const frameW = frameH * ratio;
   // Crop rectangle in picture pixels: the largest one of this shape, shrunk by zoom.
   const crop = useMemo(() => {
     if (!img) return null;
@@ -80,6 +83,18 @@ function WallpaperCropDialog({ file, onClose }: { file: FileInfo; onClose: () =>
     if (!img || !crop) return;
     setBusy(true);
     try {
+      if (backup && original?.width && original.height) {
+        const x = Math.floor(crop.x), y = Math.floor(crop.y);
+        const review = await api.bakReviewPlan(backup.draft.session, [{ path: file.path, rev: file.rev, input: { kind: 'transform', operation: {
+          kind: 'crop', x, y, width: Math.min(crop.iw - x, Math.max(1, Math.round(crop.w))), height: Math.min(crop.ih - y, Math.max(1, Math.round(crop.h))),
+          targetWidth: original.width, targetHeight: original.height,
+        } } }]);
+        if (!review.id) throw new Error(review.rows[0]?.error?.message ?? 'Crop did not pass validation.');
+        await A.applyBackupPlan(review.id);
+        onClose();
+        return;
+      }
+      if (backup) return;
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(crop.w);
       canvas.height = Math.round(crop.h);
@@ -90,8 +105,9 @@ function WallpaperCropDialog({ file, onClose }: { file: FileInfo; onClose: () =>
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const ok = await A.writeGenerated([{ path: file.path, bytes }], 'Crop wallpaper', `${fileName(file.path)} cropped to ${canvas.width}×${canvas.height}`);
       if (ok) onClose();
-    } catch {
-      setError(true);
+    } catch (reason) {
+      if (backup) toast('error', errorMessage(reason));
+      else setError(true);
     } finally {
       setBusy(false);
     }
@@ -120,7 +136,7 @@ function WallpaperCropDialog({ file, onClose }: { file: FileInfo; onClose: () =>
       <div className="crop">
         <div
           className="crop-frame"
-          style={{ width: frameW, height: FRAME_H }}
+          style={{ width: frameW, height: frameH }}
           onPointerDown={(e) => {
             if (!crop) return;
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -140,7 +156,7 @@ function WallpaperCropDialog({ file, onClose }: { file: FileInfo; onClose: () =>
           <span className="crop-notch" />
         </div>
         <div className="crop-side">
-          <div>
+          {!backup && <div>
             <div className="crop-label">Screen shape</div>
             <div className="crop-ratios">
               {phoneRatio && (
@@ -154,7 +170,7 @@ function WallpaperCropDialog({ file, onClose }: { file: FileInfo; onClose: () =>
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
           <div>
             <div className="crop-label">Zoom · {zoom.toFixed(2)}×</div>
             <input type="range" min={1} max={4} step={0.01} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom" style={{ width: '100%' }} />

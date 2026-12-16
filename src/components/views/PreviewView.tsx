@@ -9,9 +9,11 @@ import { previewDate, usePreviewGlobals } from '../../state/previewGlobals';
 import * as A from '../../state/actions';
 import { useDeviceSummary } from '../shell/deviceSummary';
 import { MirrorButton } from '../common/MirrorButton';
-import { themeFontFile, usePackageFont } from '../common/themeFont';
-import { PhoneLockScreen, useClockWidgetPath, useHasLockLayout, useLockPages } from './MamlPreview';
-import { HomeScreen, StatusBar, SystemLockClock, useHomeColors, usePageDots, useWallpaperTone, type HomePage } from './PhoneMock';
+import { StatusBarPreview } from './StatusBarPreview';
+import { ControlCenterPreview } from './ControlCenterPreview';
+import { PhoneLayoutPreview } from './PhoneLayoutPreview';
+import { PreviewWorkspace } from './PreviewWorkspace';
+import { SHARED_PREVIEW_MODES } from './PreviewControls';
 
 /** The current time, refreshed every 15 seconds so mock-up clocks keep up. */
 export function useClock() {
@@ -26,7 +28,7 @@ export function useClock() {
   return previewDate(now, timeMinutes);
 }
 
-type Screen = 'lock' | 'home' | 'previews' | 'screenshot';
+type Screen = 'lock' | 'home' | 'aod' | 'statusbar' | 'controlcenter' | 'previews' | 'screenshot';
 
 const PRESETS = [
   { id: '1080x2400', label: '1080 × 2400 (20:9)', w: 1080, h: 2400 },
@@ -36,7 +38,7 @@ const PRESETS = [
 ];
 
 // Public Android package names → labels for the static home mockup.
-const HOME_APPS: [string, string][] = [
+export const HOME_APPS: [string, string][] = [
   ['com.android.contacts', 'Contacts'],
   ['com.android.mms', 'Messages'],
   ['com.android.camera', 'Camera'],
@@ -110,14 +112,11 @@ export function PreviewView() {
   const device = useDeviceSummary();
   const files = useMemo(() => project?.files ?? [], [project]);
   const previews = useMemo(() => files.filter((f) => f.component === 'previews' && f.kind === 'image'), [files]);
-  const walls = useMemo(() => files.filter((f) => f.component === 'wallpapers' && f.kind === 'image'), [files]);
-  const themeFont = usePackageFont(useMemo(() => themeFontFile(files), [files])).family ?? undefined;
 
   const [screen, setScreen] = useState<Screen>(project ? 'home' : 'screenshot');
   const [profile, setProfile] = useState<string>('auto');
   const [frame, setFrame] = useState(true);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
-  const [wallPath, setWallPath] = useState<string | null>(null);
   const [previewIndex, setPreviewIndex] = useState(0);
   const [shotId, setShotId] = useState<number | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(false);
@@ -125,13 +124,15 @@ export function PreviewView() {
   const stage = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ w: 600, h: 700 });
 
+  const showSimulation = screen !== 'previews' && screen !== 'screenshot' && !!project;
+
   useLayoutEffect(() => {
     const el = stage.current;
     if (!el) return;
     const observer = new ResizeObserver(() => setStageSize({ w: el.clientWidth, h: el.clientHeight }));
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [screen]);
 
   const shot = screenshots.find((s) => s.id === shotId) ?? screenshots[screenshots.length - 1];
 
@@ -173,29 +174,14 @@ export function PreviewView() {
   else res = PRESETS.find((p) => p.id === profile) ?? PRESETS[0];
 
   const pad = frame ? 22 : 0;
-  // The home screen shows both launcher pages side by side, like theme store pictures.
-  const lockPages = useLockPages();
-  const hasLockLayout = useHasLockLayout();
-  const pages = screen === 'home' ? 2 : screen === 'lock' && hasLockLayout && lockPages ? lockPages.values.length : 1;
-  const fit = Math.min((stageSize.h - 110) / (res.h + pad * 4), (stageSize.w - 80 - (pages - 1) * 32) / (pages * (res.w + pad * 4)));
-  const scale = zoom === 'fit' ? Math.max(0.08, fit) : zoom;
+
+  const fit = Math.min((stageSize.h - 110) / (res.h + pad * 4), (stageSize.w - 80) / (res.w + pad * 4));
+  const scale = screen === 'previews' ? Math.min(1, 360 / res.w) : zoom === 'fit' ? Math.max(0.08, fit) : zoom;
   const screenW = res.w * scale;
   const screenH = res.h * scale;
-  const s = screenW / 360; // UI scale relative to a 360dp-wide phone
-
-  const wallpaper = (wallPath && files.find((f) => f.path === wallPath)) || findWallpaper(files, screen === 'lock');
-  const icons = useMemo(() => pickIcons(files), [files]);
-  const homeColors = useHomeColors(files);
-  const tone = useWallpaperTone(wallpaper, res.h / res.w);
-  const clockWidget = useClockWidgetPath();
-  const dots = usePageDots(files, tone.body);
-  const now = useClock();
-  const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 
   let label: React.ReactNode;
   let content: React.ReactNode;
-  let homePage: ((page: HomePage) => React.ReactNode) | null = null;
-  let lockPage: ((value: number) => React.ReactNode) | null = null;
   if (screen === 'screenshot') {
     if (shot) {
       content = <img className="fill" src={screenshotUrl(shot.id)} alt="Device screenshot" style={{ objectFit: 'contain' }} />;
@@ -225,87 +211,47 @@ export function PreviewView() {
       </div>
     );
     label = <span className="badge badge-outline">Package preview image{current ? ` · ${fileName(current.path)}` : ''}</span>;
-  } else {
-    const lock = screen === 'lock';
-    const realLock = lock && hasLockLayout;
-    content = (
-      <>
-        {realLock ? (
-          <PhoneLockScreen width={screenW} height={screenH} font={themeFont} />
-        ) : wallpaper ? (
-          <img className="fill" src={resourceUrl('main', wallpaper.path, wallpaper.rev)} alt="" />
-        ) : (
-          <div className="fill" style={{ position: 'absolute', inset: 0, background: 'linear-gradient(160deg, #2b2f3a, #141519)' }} />
-        )}
-        <StatusBar w={screenW} left={lock ? '' : time} font={themeFont} dark={!realLock && tone.top} />
-        {lock ? (
-          <>
-            {!realLock && <SystemLockClock w={screenW} now={now} font={themeFont} dark={tone.top} />}
-          </>
-        ) : (
-          <HomeScreen w={screenW} h={screenH} icons={icons} font={themeFont} tone={tone} colors={homeColors} clock={clockWidget} dots={dots} />
-        )}
-      </>
-    );
-    if (realLock && lockPages) {
-      lockPage = (value) => (
-        <>
-          <PhoneLockScreen width={screenW} height={screenH} font={themeFont} page={{ name: lockPages.name, value }} />
-          <StatusBar w={screenW} left="" font={themeFont} />
-        </>
-      );
-    }
-    if (!lock) {
-      homePage = (page) => (
-        <>
-          {wallpaper ? (
-            <img className="fill" src={resourceUrl('main', wallpaper.path, wallpaper.rev)} alt="" />
-          ) : (
-            <div className="fill" style={{ position: 'absolute', inset: 0, background: 'linear-gradient(160deg, #2b2f3a, #141519)' }} />
-          )}
-          <StatusBar w={screenW} left={time} font={themeFont} dark={tone.top} />
-          <HomeScreen w={screenW} h={screenH} icons={icons} font={themeFont} tone={tone} colors={homeColors} page={page} clock={clockWidget} dots={dots} />
-        </>
-      );
-    }
-    label = realLock ? (
-      <span className="badge badge-info" title="The theme's lock screen manifest.xml laid out for this screen size, with the status bar on top. Weather shows sample values; notifications, music and charging states only run on the phone.">
-        Lock screen · as on the phone{lockPages ? ` · ${lockPages.values.length} pages (swipe or tap switches them on the phone)` : ''}
-      </span>
-    ) : (
-      <span className="badge badge-info" title="Theme wallpaper, icons, launcher label colours and font on the HyperOS launcher grid, measured from the phone. Only what the theme contains is drawn.">
-        {lock ? 'Lock screen · system clock (theme has no lock screen layout)' : `Home screen · first page${clockWidget ? ' with the theme clock' : ''} and a page of apps`}
-      </span>
-    );
   }
+
+  const deviceFrame = (
+    <div style={{ position: "relative" }}>
+      <div className={"phone" + (frame ? "" : " no-frame")} style={{ ["--s" as string]: screenW / 360 }}>
+        <div className="phone-screen" style={{ width: screenW, height: screenH }}>{content}</div>
+      </div>
+      <div className="preview-label">{label}</div>
+    </div>
+  );
 
   return (
     <div className="preview-layout">
       <div className="center-body" style={{ minWidth: 0, flex: 1 }}>
-        <div className="toolbar">
-          <div className="segmented" role="group" aria-label="Preview mode">
-            <button aria-pressed={screen === 'home'} onClick={() => setScreen('home')} disabled={!project}>
-              Home screen
-            </button>
-            <button aria-pressed={screen === 'lock'} onClick={() => setScreen('lock')} disabled={!project}>
-              Lock screen
-            </button>
-            <button aria-pressed={screen === 'previews'} onClick={() => setScreen('previews')} disabled={!project}>
-              Package previews{previews.length ? ` (${previews.length})` : ''}
-            </button>
-            <button aria-pressed={screen === 'screenshot'} onClick={() => setScreen('screenshot')}>
-              <Camera /> Device screenshot
-            </button>
-          </div>
-          <span className="sep" />
-          <div className="segmented" role="group" aria-label="Zoom">
-            <button aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')}>
-              <Maximize /> Fit
-            </button>
-            <button aria-pressed={zoom === 0.25} onClick={() => setZoom(0.25)}>25%</button>
-            <button aria-pressed={zoom === 0.5} onClick={() => setZoom(0.5)}>50%</button>
-            <button aria-pressed={zoom === 1} onClick={() => setZoom(1)}>100%</button>
-          </div>
+        <div className="preview-mode-bar" role="group" aria-label="Preview mode">
+          {SHARED_PREVIEW_MODES.map(([modeKey, label]) => {
+            const target = modeKey === 'launcher' ? 'home' : modeKey;
+            return (
+              <button key={modeKey} type="button" className="preview-mode" aria-pressed={screen === target} onClick={() => setScreen(target)} disabled={!project}>
+                {label}
+              </button>
+            );
+          })}
+          <button type="button" className="preview-mode" aria-pressed={screen === 'previews'} onClick={() => setScreen('previews')} disabled={!project}>
+            Package Previews{previews.length ? ` (${previews.length})` : ''}
+          </button>
+          <button type="button" className="preview-mode" aria-pressed={screen === 'screenshot'} onClick={() => setScreen('screenshot')}>
+            <Camera width={14} /> Device Screenshot
+          </button>
+        </div>
+        {!showSimulation && <div className="toolbar">
+          {screen === 'screenshot' && (
+            <div className="segmented" role="group" aria-label="Zoom">
+              <button aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')}>
+                <Maximize /> Fit
+              </button>
+              <button aria-pressed={zoom === 0.25} onClick={() => setZoom(0.25)}>25%</button>
+              <button aria-pressed={zoom === 0.5} onClick={() => setZoom(0.5)}>50%</button>
+              <button aria-pressed={zoom === 1} onClick={() => setZoom(1)}>100%</button>
+            </div>
+          )}
           <label className="check">
             <input type="checkbox" checked={frame} onChange={(e) => setFrame(e.target.checked)} /> Device frame
           </label>
@@ -326,45 +272,22 @@ export function PreviewView() {
               </button>
             </>
           )}
-        </div>
-        <div ref={stage} className="preview-stage">
-          <div style={{ position: 'relative' }}>
-            {lockPage && lockPages ? (
-              <div style={{ display: 'flex', gap: 32, alignItems: 'flex-start' }}>
-                {lockPages.values.map((value) => (
-                  <div key={value} className={`phone ${frame ? '' : 'no-frame'}`} style={{ ['--s' as string]: s }}>
-                    {frame && <div className="phone-camera" />}
-                    <div className="phone-screen" style={{ width: screenW, height: screenH }}>
-                      {lockPage(value)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : homePage ? (
-              <div style={{ display: 'flex', gap: 32, alignItems: 'flex-start' }}>
-                {(['home', 'apps'] as const).map((page) => (
-                  <div key={page} className={`phone ${frame ? '' : 'no-frame'}`} style={{ ['--s' as string]: s }}>
-                    {frame && <div className="phone-camera" />}
-                    <div className="phone-screen" style={{ width: screenW, height: screenH }}>
-                      {homePage(page)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className={`phone ${frame ? '' : 'no-frame'}`} style={{ ['--s' as string]: s }}>
-                {frame && screen !== 'screenshot' && screen !== 'previews' && <div className="phone-camera" />}
-                <div className="phone-screen" style={{ width: screenW, height: screenH }}>
-                  {content}
-                </div>
-              </div>
-            )}
-            <div className="preview-label">{label}</div>
-          </div>
-        </div>
+        </div>}
+        {showSimulation ? (
+          <PreviewWorkspace>
+            {screen === 'statusbar' ? <StatusBarPreview project={project} /> : screen === 'controlcenter' ? <ControlCenterPreview project={project} />
+              : <PhoneLayoutPreview key={screen} mode={screen === 'lock' ? 'lock' : screen === 'aod' ? 'aod' : 'launcher'} project={project} />}
+          </PreviewWorkspace>
+        ) : (
+          screen === 'previews' ? (
+            <PreviewWorkspace comparison={false} maxFit={1}>
+              <div className="preview-package-frame">{deviceFrame}</div>
+            </PreviewWorkspace>
+          ) : <div ref={stage} className="preview-stage">{deviceFrame}</div>
+        )}
       </div>
 
-      <aside className="preview-side" aria-label="Preview settings">
+      {!showSimulation && <aside className="preview-side" aria-label="Preview settings">
         <div className="insp-section">
           <h3>Resolution</h3>
           {screen === 'screenshot' ? (
@@ -380,25 +303,6 @@ export function PreviewView() {
             </select>
           )}
         </div>
-        {(screen === 'home' || screen === 'lock') && (
-          <div className="insp-section">
-            <h3>Wallpaper</h3>
-            {walls.length ? (
-              <div className="thumb-strip">
-                {walls.map((w) => (
-                  <button key={w.path} aria-pressed={wallpaper?.path === w.path} onClick={() => setWallPath(w.path)} title={w.path}>
-                    <img src={resourceUrl('main', w.path, w.rev)} alt={w.path} loading="lazy" />
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="muted">No wallpaper/ images in this package.</p>
-            )}
-            <p className="faint" style={{ marginTop: 10, fontSize: 12.5, lineHeight: 1.5 }}>
-              Only what the theme contains is drawn, laid out as HyperOS does at the chosen resolution, with the theme's font and launcher label colours. Pick the connected phone's resolution to match it exactly.
-            </p>
-          </div>
-        )}
         {screen === 'previews' && previews.length > 0 && (
           <div className="insp-section">
             <h3>Preview images</h3>
@@ -439,7 +343,7 @@ export function PreviewView() {
             </p>
           </div>
         )}
-      </aside>
+      </aside>}
     </div>
   );
 }

@@ -6,6 +6,20 @@ authors = ["JMJAJ"]
 license-file = "../LICENSE"
 edition = "2021"
 rust-version = "1.88"
+default-run = "mi-theme-studio"
+
+[features]
+default = []
+experimental-bak-harness = []
+
+[[bin]]
+name = "mi-theme-studio"
+path = "src/main.rs"
+
+[[bin]]
+name = "bak-experiment"
+path = "src/bin/bak-experiment.rs"
+required-features = ["experimental-bak-harness"]
 
 [lib]
 name = "mi_theme_studio_lib"
@@ -29,12 +43,19 @@ imagesize = "0.15"
 percent-encoding = "2"
 ureq = "3"
 sha1_smol = "1"
+sha2 = "0.10"
 png = "0.17"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

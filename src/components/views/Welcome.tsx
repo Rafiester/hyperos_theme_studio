@@ -1,23 +1,25 @@
-// Start screen: three ways into a theme, then recent work.
 import { Download, FileArchive, FilePlus2, FolderOpen, LifeBuoy, ShoppingBag, Smartphone, X } from 'lucide-react';
 import { openStoreTab } from '../../state/storeTab';
 import { useStore } from '../../state/store';
 import * as A from '../../state/actions';
 import { formatBytes, formatDateTime, relativeTime } from '../../lib/format';
-import { useDeviceSummary } from '../shell/deviceSummary';
+import { BrandMark } from '../common/BrandMark';
 
 export function Welcome() {
   const settings = useStore((s) => s.settings);
   const recovery = useStore((s) => s.recoveryOffer);
-  const device = useDeviceSummary();
 
   return (
     <div className="view" data-drop-folder="">
       <div className="start">
         <div className="start-hero">
-          <span className="tb-mark start-mark">mi</span>
-          <h1>Make a theme for your Xiaomi phone</h1>
-          <p>Design wallpapers, lock screens, icons, fonts and sounds, see them on a phone as you go, and export a .mtz for Theme Manager. Drop a theme anywhere on this window to open it.</p>
+          <div className="start-brand">
+            <BrandMark size={22} />
+            <span>HyperOS Theme Studio</span>
+            <span className="muted">· Independent theme toolkit</span>
+          </div>
+          <h1>Open a project</h1>
+          <p>Open a HyperOS theme backup (.bak), theme package (.mtz), or saved draft (.mtsdraft). You can also drop a package here.</p>
         </div>
 
         {recovery && (
@@ -40,73 +42,30 @@ export function Welcome() {
           </div>
         )}
 
-        <div className="start-cards">
-          <button className="start-card is-primary" onClick={() => void A.newProject()}>
-            <span className="sc-icon">
-              <FilePlus2 />
-            </span>
-            <span className="sc-title">New theme</span>
-            <span className="sc-desc">Start empty and add parts one by one.</span>
-            <kbd>Ctrl+N</kbd>
-          </button>
-          <button className="start-card" onClick={() => void A.openPackage()}>
-            <span className="sc-icon">
-              <FolderOpen />
-            </span>
-            <span className="sc-title">Open a theme</span>
-            <span className="sc-desc">Edit any .mtz or .zip theme package.</span>
-            <kbd>Ctrl+O</kbd>
-          </button>
-          <button className="start-card" onClick={() => A.goTo('store')}>
-            <span className="sc-icon">
-              <ShoppingBag />
-            </span>
-            <span className="sc-title">Start from the store</span>
-            <span className="sc-desc">Download a free theme, font or wallpaper and remix it.</span>
-          </button>
-          <button className="start-card" onClick={() => openStoreTab('device')}>
-            <span className="sc-icon">
-              <Smartphone />
-            </span>
-            <span className="sc-title">Open from your phone</span>
-            <span className="sc-desc">Edit a theme Theme Manager already has on the phone.</span>
-          </button>
+        <div className="start-project-actions" aria-label="Open project">
+          <button className="btn btn-primary" onClick={() => void A.openPackage(undefined, "bak")}><FileArchive /> Open BAK Backup</button>
+          <button className="btn" onClick={() => void A.openPackage(undefined, "mtz")}><FolderOpen /> Open MTZ Theme</button>
+          <button className="btn" onClick={() => void A.openBackupDraft()}><Download /> Open Saved Draft</button>
         </div>
 
         <div className="start-columns">
           <div>
             <div className="section-head">
-              <h2>Recent themes</h2>
+              <h2>Recent Projects</h2>
             </div>
             {settings?.recent.length ? (
               <div className="surface start-recent">
                 {settings.recent.map((item) => (
-                  <div
-                    key={item.path}
-                    className="recent-row"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => void A.openPackage(item.path)}
-                    onKeyDown={(e) => e.key === 'Enter' && void A.openPackage(item.path)}
-                    title={item.path}
-                  >
-                    <FileArchive />
-                    <div className="grow">
-                      <div className="ellipsis">{item.name.replace(/\.(mtz|zip)$/i, '')}</div>
-                      <div className="path ellipsis">{item.path}</div>
-                    </div>
-                    <span className="faint nowrap" style={{ fontSize: 12 }}>
-                      {relativeTime(item.openedAtMs)}
-                    </span>
-                    <button
-                      className="btn btn-ghost btn-icon btn-sm"
-                      aria-label={`Remove ${item.name} from recent`}
-                      title="Remove from list"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void A.removeRecent(item.path);
-                      }}
-                    >
+                  <div key={item.path} className="recent-row">
+                    <button className="recent-open grow" title={item.path} onClick={() => void A.openPackage(item.path)}>
+                      <FileArchive />
+                      <span className="grow">
+                        <span className="ellipsis recent-name">{item.name}</span>
+                        <span className="path ellipsis recent-name">{item.path}</span>
+                      </span>
+                      <span className="faint nowrap">{relativeTime(item.openedAtMs)}</span>
+                    </button>
+                    <button className="btn btn-ghost btn-icon btn-sm" aria-label={'Remove ' + item.name + ' from recent'} title="Remove from list" onClick={() => void A.removeRecent(item.path)}>
                       <X />
                     </button>
                   </div>
@@ -118,22 +77,15 @@ export function Welcome() {
           </div>
           <div>
             <div className="section-head">
-              <h2>Your phone</h2>
+              <h2>Other ways to start</h2>
             </div>
-            <button className="surface start-phone" onClick={() => openStoreTab('downloads')} style={{ marginBottom: 10 }}>
-              <Download />
-              <span className="grow">
-                <strong>Downloaded themes</strong>
-                <span className="muted">Open or reuse themes you got from the store.</span>
-              </span>
-            </button>
-            <button className="surface start-phone" onClick={() => A.goTo('phone')}>
-              <Smartphone />
-              <span className="grow">
-                <strong>{device.ready ? device.label : 'No phone connected'}</strong>
-                <span className="muted">{device.ready ? 'Mirror it, take screenshots and send themes to it.' : 'Connect with USB debugging to preview themes on the real phone.'}</span>
-              </span>
-            </button>
+            <div className="start-secondary">
+              <button className="btn btn-ghost" onClick={() => void A.newProject()}><FilePlus2 /> New Theme</button>
+              <button className="btn btn-ghost" onClick={() => A.goTo("store")}><ShoppingBag /> Store</button>
+              <button className="btn btn-ghost" onClick={() => openStoreTab("device")}><Smartphone /> Open from phone</button>
+              <button className="btn btn-ghost" onClick={() => openStoreTab("downloads")}><Download /> Downloaded themes</button>
+              <button className="btn btn-ghost" onClick={() => A.goTo("phone")}><Smartphone /> Phone tools</button>
+            </div>
           </div>
         </div>
       </div>

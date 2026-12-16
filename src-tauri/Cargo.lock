@@ -2256,6 +2256,7 @@ version = "0.6.9"
 dependencies = [
  "image",
  "imagesize",
+ "libc",
  "percent-encoding",
  "png 0.17.16",
  "quick-xml",
@@ -2263,6 +2264,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1_smol",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2273,6 +2275,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "ureq",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

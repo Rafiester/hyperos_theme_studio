@@ -49,6 +49,7 @@ function Frame({ ratio, box, children, camera = true }: { ratio: number; box: { 
 
 function ThemeScreen({ screen, box, ratio, previewIndex, lockPage }: { screen: Screen; box: { w: number; h: number }; ratio: number; previewIndex: number; lockPage: { name: string; value: number } | null }) {
   const project = useStore((s) => s.project);
+  const workspacePreview = useStore((s) => s.section === 'files' && s.activeTab === 'preview');
   const files = useMemo(() => project?.files ?? [], [project]);
   const icons = useMemo(() => pickIcons(files), [files]);
   const previews = useMemo(() => files.filter((f) => f.component === 'previews' && f.kind === 'image'), [files]);
@@ -90,7 +91,7 @@ function ThemeScreen({ screen, box, ratio, previewIndex, lockPage }: { screen: S
   return (
     <Frame ratio={ratio} box={box}>
       {realLock ? (
-        <PhoneLockScreen width={w} height={h} font={themeFont} onPick={openLockPiece} page={lockPage} />
+        <PhoneLockScreen width={w} height={h} font={themeFont} onPick={openLockPiece} page={lockPage} animate={!workspacePreview} />
       ) : (
         <>
           {wallpaper ? (
@@ -321,6 +322,9 @@ export function PhonePanel() {
             <Smartphone /> Live phone
           </button>
         </div>
+        {project && <button className="tb-icon" aria-label="Open preview workspace" title="Open preview workspace" onClick={A.openPreviewWorkspace}>
+          <ExternalLink />
+        </button>}
         <button className="tb-icon" aria-label="Hide phone preview" title="Hide phone preview (Ctrl+Alt+P)" onClick={() => updateLayout({ phone: false })}>
           <X />
         </button>

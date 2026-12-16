@@ -130,7 +130,7 @@ export const COMMANDS: Command[] = [
     },
     global: true,
   },
-  { id: 'view.phone', group: 'View', label: 'Toggle phone preview', shortcut: 'Ctrl+Alt+P', run: () => updateLayout({ phone: !getState().layout.phone }), global: true },
+  { id: 'view.phone', group: 'View', label: 'Toggle phone preview', shortcut: 'Ctrl+Alt+P', run: () => { const state = getState(); updateLayout(state.project ? { phone: !state.layout.phone } : { welcomePhone: !state.layout.welcomePhone }); }, global: true },
 
   // View
   { id: 'view.sidebar', group: 'View', label: 'Toggle sidebar', shortcut: 'Ctrl+B', icon: PanelLeft, run: () => toggle('sidebar'), global: true },
@@ -174,7 +174,7 @@ export const COMMANDS: Command[] = [
 
   // Window
   { id: 'window.dashboard', group: 'Window', label: 'Dashboard', icon: LayoutDashboard, enabled: hasProject, run: () => A.openSingleton('dashboard') },
-  { id: 'window.preview', group: 'Window', label: 'Preview', icon: MonitorSmartphone, run: () => A.openSingleton('preview') },
+  { id: 'window.preview', group: 'Window', label: 'Preview', icon: MonitorSmartphone, enabled: hasProject, run: A.openPreviewWorkspace },
   { id: 'window.closeTab', group: 'Window', label: 'Close tab', shortcut: 'Ctrl+W', icon: X, enabled: (s) => !!s.activeTab, run: () => { const id = getState().activeTab; if (id) void A.closeTab(id); }, global: true },
   { id: 'window.closeAll', group: 'Window', label: 'Close all tabs', enabled: (s) => s.tabs.length > 0, run: A.closeAllTabs },
   { id: 'window.nextTab', group: 'Window', label: 'Next tab', shortcut: 'Ctrl+Tab', run: () => A.cycleTab(1), global: true },
@@ -185,12 +185,13 @@ export const COMMANDS: Command[] = [
   { id: 'help.tryFormula', group: 'Help', label: 'Try a formula…', icon: FlaskConical, run: () => openGuide('try') },
   { id: 'help.shortcuts', group: 'Help', label: 'Keyboard shortcuts', shortcut: 'Ctrl+/', icon: Keyboard, run: () => setState({ dialog: { type: 'shortcuts' } }), global: true },
   { id: 'help.roadmap', group: 'Help', label: 'Roadmap & limitations', icon: BookOpen, run: () => A.openSingleton('roadmap') },
-  { id: 'help.about', group: 'Help', label: 'About Mi Theme Studio', icon: Info, run: () => setState({ dialog: { type: 'about' } }) },
+  { id: 'help.about', group: 'Help', label: 'About HyperOS Theme Studio', icon: Info, run: () => setState({ dialog: { type: 'about' } }) },
 ];
 
 export const commandById = new Map(COMMANDS.map((c) => [c.id, c]));
 
 export function isEnabled(command: Command, state: StoreState = getState()) {
+  if (state.project?.bak && !['file.open', 'file.close'].includes(command.id)) return false;
   return command.enabled ? command.enabled(state) : true;
 }
 

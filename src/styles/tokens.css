@@ -1,0 +1,68 @@
+:root {
+  color-scheme: dark;
+
+  --bg-0: light-dark(#eef0f3, #18191c);
+  --bg-1: light-dark(#fafbfd, #22242a);
+  --bg-2: light-dark(#f1f3f6, #272930);
+  --bg-3: light-dark(#e6e9ee, #2c2f37);
+  --bg-4: light-dark(#dfe3e9, #343842);
+  --bg-hover: light-dark(#e4e7ec, #2d3038);
+  --bg-active: light-dark(#d8dde5, #3a3e48);
+  --line: light-dark(#c7cbd4, #36383e);
+  --line-strong: light-dark(#8a909e, #626672);
+  --text: light-dark(#23252c, #e8e9ec);
+  --text-2: light-dark(#3b414e, #c9cbd3);
+  --muted: light-dark(#505665, #a0a2ac);
+  --faint: light-dark(#606778, #a0a2ac);
+  --disabled-text: light-dark(#636a77, #a0a2ac);
+  --disabled-surface: light-dark(#e7e9ee, #24262c);
+
+  --accent: light-dark(#8a431c, #dda06c);
+  --accent-strong: light-dark(#713412, #f0b785);
+  --accent-ink: light-dark(#ffffff, #241a13);
+  --accent-soft: light-dark(#f3e3d5, #3d3128);
+  --accent-line: light-dark(#a0552c, #cb9264);
+  --select: var(--accent-soft);
+  --select-line: var(--accent-line);
+  --ok: light-dark(#206344, #84c8a8);
+  --ok-soft: light-dark(#dcefe4, #243b32);
+  --warn: light-dark(#785600, #dfc276);
+  --warn-soft: light-dark(#f5e9c7, #423824);
+  --err: light-dark(#9b3038, #f39da1);
+  --err-soft: light-dark(#f7dfe1, #462d32);
+  --info: light-dark(#355e88, #a2c2e7);
+  --info-soft: light-dark(#deeaf8, #2a3b50);
+  --modified: var(--accent-strong);
+  --shared: var(--info);
+  --protected: var(--ok);
+  --focus-ink: light-dark(#80380f, #f0b785);
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --radius: 6px;
+  --radius-sm: 4px;
+  --radius-lg: 10px;
+  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'Cascadia Mono', Consolas, monospace;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs: 13px;
+  --fs-md: 15px;
+  --fs-lg: 16px;
+  --fs-xl: 22px;
+  --row: 28px;
+  --control: 36px;
+  --rail-width: 48px;
+  --title-height: 48px;
+  --status-height: 28px;
+  --focus: 0 0 0 2px var(--focus-ink);
+  --shadow: 0 12px 30px rgb(0 0 0 / 28%), 0 0 0 1px var(--line);
+}
+
+:root[data-appearance='light'] { color-scheme: light; }
+@media (prefers-color-scheme: light) {
+  :root[data-appearance='system'] { color-scheme: light; }
+}

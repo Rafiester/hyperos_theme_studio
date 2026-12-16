@@ -96,7 +96,7 @@ export function CodePrompt({ reference, onClose }: { reference: CodeReference; o
             }}
           />
           <div className="code-ai-foot">
-            <span className="code-ai-assistant"><Sparkles aria-hidden="true" /> Mi Theme Studio Assistant</span>
+            <span className="code-ai-assistant"><Sparkles aria-hidden="true" /> HyperOS Theme Studio Assistant</span>
             <button className="code-ai-model" type="button" title="Change AI provider or model" onClick={() => setState({ dialog: { type: 'settings', section: 'ai' } })}>
               {model || 'Set up AI'}{preset && ` · ${preset.label.replace(/ \(.*\)$/, '')}`}
             </button>

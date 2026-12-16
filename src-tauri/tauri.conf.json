@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Mi Theme Studio",
+  "productName": "HyperOS Theme Studio",
   "version": "../package.json",
   "identifier": "dev.mitheme.studio",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Mi Theme Studio",
+        "title": "HyperOS Theme Studio",
         "width": 1480,
         "height": 940,
         "minWidth": 1100,
@@ -28,22 +28,16 @@
       "csp": "default-src 'self'; img-src 'self' data: blob: themeres: http://themeres.localhost https://themeres.localhost https://*.mi-img.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost themeres: http://themeres.localhost https://ipwho.is https://ipapi.co https://api.open-meteo.com https://api.github.com; font-src 'self' data: themeres: http://themeres.localhost; media-src 'self' themeres: http://themeres.localhost https://*.mi-img.com"
     }
   },
-  "plugins": {
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk4MTIzQjg1N0QyOEE5RjEKUldUeHFTaDloVHNTbUgyMTMvTHRxalgzRWdITFg4WGdGaUVMdHY5MWo0cXY3cVN1MzI0VHVXTDIK",
-      "endpoints": ["https://github.com/JMJAJ/mi-theme-studio/releases/latest/download/latest.json"],
-      "windows": { "installMode": "passive" }
-    }
-  },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": false,
     "resources": {
       "resources/scrcpy/": "scrcpy/"
     },
     "targets": ["nsis"],
-    "publisher": "JMJAJ",
-    "shortDescription": "MIUI/HyperOS theme package studio",
-    "longDescription": "A local desktop studio for creating, inspecting, previewing and packaging MIUI/HyperOS .mtz theme packages.",
+    "publisher": "Rafiester",
+    "shortDescription": "Offline Xiaomi HyperOS and MTZ theme studio",
+    "longDescription": "An independent theme editing toolkit developed by Rafiester (derived from Mi Theme Studio by JMJAJ) for inspecting, editing, comparing and previewing Xiaomi HyperOS .bak backups and .mtz theme packages.",
     "category": "DeveloperTool",
     "fileAssociations": [
       {

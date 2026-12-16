@@ -532,6 +532,15 @@ fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn module_alias(code: &str) -> &str {
+    match code {
+        "lockstyle" => "lockscreen",
+        "launcher" => "com.miui.home",
+        "statusbar" => "com.android.systemui",
+        _ => code,
+    }
+}
+
 fn package_paths(code: &str, bytes: Option<&[u8]>) -> Vec<String> {
     let Some(bytes) = bytes else {
         return match code {
@@ -563,9 +572,7 @@ fn package_paths(code: &str, bytes: Option<&[u8]>) -> Vec<String> {
             .map(|ext| format!("wallpaper/default_lock_wallpaper.{ext}"))
             .into_iter()
             .collect(),
-        "lockstyle" if is_zip_magic(bytes) => vec!["lockscreen".into()],
-        "launcher" if is_zip_magic(bytes) => vec!["com.miui.home".into()],
-        "statusbar" if is_zip_magic(bytes) => vec!["com.android.systemui".into()],
+        "lockstyle" | "launcher" | "statusbar" if is_zip_magic(bytes) => vec![module_alias(code).into()],
         "framework" if is_zip_magic(bytes) => vec!["framework-res".into()],
         "contact" if is_zip_magic(bytes) => vec!["com.android.contacts".into()],
         "mms" if is_zip_magic(bytes) => vec!["com.android.mms".into()],

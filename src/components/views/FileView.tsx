@@ -2,14 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { fileLinks, xmlAssist } from './mamlCodeAssist';
 import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
-import { StateEffect, StateField } from '@codemirror/state';
+import { EditorState, StateEffect, StateField } from '@codemirror/state';
 import { openSearchPanel } from '@codemirror/search';
 import { findExtension, showReplace } from './findPanel';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
-import { AlertTriangle, Check, Download, FileQuestion, Maximize, Minus, Plus, RefreshCw, RotateCcw, Scan, Scissors, Search, Sparkles } from 'lucide-react';
+import { AlertTriangle, Check, Download, FileQuestion, RefreshCw, RotateCcw, Scissors, Search, Sparkles } from 'lucide-react';
 import { api, errorMessage, resourceUrl } from '../../lib/api';
 import { NinePatchEditor } from './NinePatchEditor';
+import { ViewportZoom } from '../common/ViewportZoom';
 import { dimensions, formatBytes } from '../../lib/format';
 import { displayFolder, fileName, parentOf } from '../../lib/paths';
 import type { FileInfo, Slot } from '../../lib/types';
@@ -22,6 +23,7 @@ import { CodePrompt, type CodeReference } from '../assistant/CodePrompt';
 // ---------------------------------------------------------------- image
 
 function ImageViewer({ file, slot }: { file: FileInfo; slot: Slot }) {
+  const editable = useStore((s) => slot === 'main' && !s.project?.bak);
   const [mode, setMode] = useState<'image' | 'ninepatch'>(file.ninePatch ? 'ninepatch' : 'image');
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [bg, setBg] = useState<'checker' | 'bg-dark' | 'bg-light'>('checker');
@@ -62,21 +64,7 @@ function ImageViewer({ file, slot }: { file: FileInfo; slot: Slot }) {
         )}
         {mode === 'image' && (
         <>
-        <div className="segmented" role="group" aria-label="Zoom">
-          <button onClick={() => setScale(scale / 1.25)} title="Zoom out" aria-label="Zoom out">
-            <Minus />
-          </button>
-          <button aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')} title="Fit to window">
-            <Maximize /> Fit
-          </button>
-          <button aria-pressed={zoom === 1} onClick={() => setZoom(1)} title="Actual pixels">
-            <Scan /> 100%
-          </button>
-          <button onClick={() => setScale(scale * 1.25)} title="Zoom in" aria-label="Zoom in">
-            <Plus />
-          </button>
-        </div>
-        <span className="label nowrap">{Math.round(scale * 100)}%</span>
+        <ViewportZoom zoom={zoom} scale={scale} fit={() => setZoom('fit')} actual={() => setZoom(1)} step={(factor) => setScale(scale * factor)} />
         <select className="select" value={bg} onChange={(e) => setBg(e.target.value as typeof bg)} aria-label="Background">
           <option value="checker">Checkerboard</option>
           <option value="bg-dark">Black</option>
@@ -90,7 +78,7 @@ function ImageViewer({ file, slot }: { file: FileInfo; slot: Slot }) {
         </span>
         {file.ninePatch && <span className="badge badge-info" title="Android nine-patch: stretch and padding areas">9-patch</span>}
         <span className="grow" />
-        {slot === 'main' && (
+        {editable && (
           <button className="btn btn-sm" onClick={() => void A.replaceFile(file.path)}>
             <RefreshCw /> Replace…
           </button>
@@ -236,7 +224,8 @@ function openLinked(path: string, slot: Slot) {
   if (slot === 'main') A.revealInExplorer(path);
 }
 
-function TextEditor({ file, slot }: { file: FileInfo; slot: Slot }) {
+function TextEditor({ file, slot, backupEditable }: { file: FileInfo; slot: Slot; backupEditable?: boolean }) {
+  const backup = useStore((s) => slot === 'main' && !!s.project?.bak);
   const draft = useStore((s) => (slot === 'main' ? s.drafts[file.path] : undefined));
   const [loaded, setLoaded] = useState<{ text: string; rev: number; lossy: boolean; bom: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -244,7 +233,7 @@ function TextEditor({ file, slot }: { file: FileInfo; slot: Slot }) {
   const isXml = file.kind === 'xml';
   // A lock screen / widget layout gets the MAML autocomplete, hover help and formula checks.
   const isMaml = isXml && (/(^|\/)manifest\.xml$/i.test(file.path) || /<(Lockscreen|Widget|Clock)[\s>]/.test((draft?.text ?? loaded?.text ?? '').slice(0, 4000)));
-  const readOnly = slot === 'ref';
+  const readOnly = slot === 'ref' || (backup && !backupEditable);
   const view = useRef<EditorView | null>(null);
   const [editor, setEditor] = useState<EditorView | null>(null);
   const [aiReference, setAiReference] = useState<CodeReference | null>(null);
@@ -254,7 +243,7 @@ function TextEditor({ file, slot }: { file: FileInfo; slot: Slot }) {
     if (draft && loaded) return; // keep editing the draft
     let cancelled = false;
     api
-      .fileText(file.path, slot)
+      .fileText(file.path, slot, file.rev)
       .then((result) => {
         if (cancelled) return;
         setLoaded({ text: result.text, rev: result.rev, lossy: result.lossy, bom: result.bom });
@@ -320,6 +309,11 @@ function TextEditor({ file, slot }: { file: FileInfo; slot: Slot }) {
   const extensions = useMemo(
     () => [
       ...(isXml ? xmlAssist(isMaml, !readOnly) : []),
+      ...(backupEditable ? [EditorState.changeFilter.of((transaction) => {
+        if (!transaction.docChanged || transaction.newDoc.length <= 1024 * 1024) return true;
+        toast('error', 'Backup XML drafts are limited to 1 MiB.');
+        return false;
+      })] : []),
       ...(isXml ? [fileLinks((value, attr) => linkedFile(file.path, slot, value, attr), (path) => openLinked(path, slot))] : []),
       editorTheme,
       highlight,
@@ -360,12 +354,11 @@ function TextEditor({ file, slot }: { file: FileInfo; slot: Slot }) {
           };
 
           openContextMenu(event, [
-            {
+            ...(backup ? [] : [{
               label: hasSelection ? 'Ask AI about selection' : `Ask AI about line ${startLine}`,
               icon: Sparkles,
               onSelect: () => setAiReference(reference),
-            },
-            'separator',
+            }]),
             {
               label: 'Cut',
               shortcut: 'Ctrl+X',
@@ -421,20 +414,20 @@ function TextEditor({ file, slot }: { file: FileInfo; slot: Slot }) {
           key: 'Mod-h',
           run: (v) => {
             openSearchPanel(v);
-            showReplace(v);
+            if (!readOnly) showReplace(v);
             return true;
           },
         },
         {
           key: 'Mod-Enter',
           run: () => {
-            void A.applyDraft(file.path);
+            if (!readOnly) void A.applyDraft(file.path);
             return true;
           },
         },
       ]),
     ],
-    [isXml, isMaml, readOnly, file.path, file.kind, slot],
+    [backup, backupEditable, isXml, isMaml, readOnly, file.path, file.kind, slot],
   );
 
   // A stable change handler: the editor component reconfigures itself whenever
@@ -480,7 +473,7 @@ function TextEditor({ file, slot }: { file: FileInfo; slot: Slot }) {
           ))}
         {loaded.lossy && <span className="badge badge-warn" title="The file is not valid UTF-8; invalid bytes are shown as �. Saving will write UTF-8.">Not UTF-8</span>}
         {loaded.bom && <span className="badge badge-outline">UTF-8 BOM</span>}
-        {readOnly && <span className="badge badge-info">Read-only reference</span>}
+        {readOnly && <span className="badge badge-info">{backup ? 'Read-only backup' : 'Read-only reference'}</span>}
         <span className="grow" />
         <button className="btn btn-sm btn-ghost" title="Find (Ctrl+F) · Replace (Ctrl+H)" onClick={() => view.current && openSearchPanel(view.current)}>
           <Search /> Find
@@ -491,8 +484,8 @@ function TextEditor({ file, slot }: { file: FileInfo; slot: Slot }) {
             <button className="btn btn-sm" disabled={!dirty} onClick={() => { A.discardDraft(file.path); setText(loaded.text); }}>
               <RotateCcw /> Revert
             </button>
-            <button className="btn btn-sm btn-primary" disabled={!dirty} onClick={() => void A.applyDraft(file.path)} title="Apply edits to the package (Ctrl+Enter). Ctrl+S applies and saves.">
-              <Check /> Apply
+            <button className="btn btn-sm btn-primary" disabled={!dirty} onClick={() => void A.applyDraft(file.path)} title={backup ? 'Validate and apply to the backup draft (Ctrl+Enter)' : 'Apply edits to the package (Ctrl+Enter). Ctrl+S applies and saves.'}>
+              <Check /> {backup ? 'Apply to draft' : 'Apply'}
             </button>
           </>
         )}
@@ -532,6 +525,7 @@ function TextEditor({ file, slot }: { file: FileInfo; slot: Slot }) {
 // ---------------------------------------------------------------- font / audio / other
 
 function FontPreview({ file, slot }: { file: FileInfo; slot: Slot }) {
+  const editable = useStore((s) => slot === 'main' && !s.project?.bak);
   const family = `mts-font-${file.rev}`;
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading');
   const [sample, setSample] = useState('The quick brown fox jumps over the lazy dog 0123456789');
@@ -557,7 +551,7 @@ function FontPreview({ file, slot }: { file: FileInfo; slot: Slot }) {
             <div className="sub">{formatBytes(file.size)} · rendered by the desktop webview, not by the phone</div>
           </div>
           <div className="actions">
-            {slot === 'main' && (
+            {editable && (
               <button className="btn" onClick={() => void A.replaceFile(file.path)}>
                 <RefreshCw /> Replace…
               </button>
@@ -579,6 +573,7 @@ function FontPreview({ file, slot }: { file: FileInfo; slot: Slot }) {
 }
 
 function OtherFile({ file, slot }: { file: FileInfo; slot: Slot }) {
+  const editable = useStore((s) => slot === 'main' && !s.project?.bak);
   return (
     <div className="view">
       <div className="view-pad">
@@ -588,7 +583,7 @@ function OtherFile({ file, slot }: { file: FileInfo; slot: Slot }) {
             <div className="sub mono">{file.path}</div>
           </div>
           <div className="actions">
-            {slot === 'main' && (
+            {editable && (
               <button className="btn" onClick={() => void A.replaceFile(file.path)}>
                 <RefreshCw /> Replace…
               </button>
@@ -601,7 +596,7 @@ function OtherFile({ file, slot }: { file: FileInfo; slot: Slot }) {
         {file.kind === 'audio' && (
           <div className="section">
             <audio controls src={resourceUrl(slot, file.path, file.rev)} style={{ width: '100%' }} />
-            {slot === 'main' && (
+            {editable && (
               <button className="btn" style={{ marginTop: 10 }} onClick={() => openSoundTrim(file.path)}>
                 <Scissors /> Trim this sound…
               </button>
@@ -627,8 +622,9 @@ function OtherFile({ file, slot }: { file: FileInfo; slot: Slot }) {
   );
 }
 
-export function FileView({ path, slot }: { path: string; slot: Slot }) {
-  const file = useStore((s) => (slot === 'ref' ? s.refIndex : s.fileIndex).get(path));
+export function FileView({ path, slot, inspected, backupEditable }: { path: string; slot: Slot; inspected?: FileInfo; backupEditable?: boolean }) {
+  const indexed = useStore((s) => (slot === 'ref' ? s.refIndex : s.fileIndex).get(path));
+  const file = inspected ?? indexed;
   if (!file) {
     return (
       <div className="empty">
@@ -645,7 +641,7 @@ export function FileView({ path, slot }: { path: string; slot: Slot }) {
       return <ImageViewer file={file} slot={slot} />;
     case 'xml':
     case 'text':
-      return <TextEditor file={file} slot={slot} />;
+      return <TextEditor file={file} slot={slot} backupEditable={backupEditable} />;
     case 'font':
       return <FontPreview file={file} slot={slot} />;
     default:

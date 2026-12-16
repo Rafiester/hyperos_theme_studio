@@ -1,6 +1,5 @@
 // Dev-only Vite server for the browser UI preview harness.
-//   1. Export a fixture: MTS_FIXTURE_IN=<theme.mtz> MTS_FIXTURE_OUT=src-tauri/target/ui-fixture \
-//        cargo test --manifest-path src-tauri/Cargo.toml --lib export_ui_fixture -- --ignored
+//   1. Generate a fixture and set MTS_FIXTURE to its directory (see docs/development/build-guide.md).
 //   2. npx vite --config scripts/ui-preview/vite.config.ts
 //   3. Open http://localhost:5199/scripts/ui-preview/index.html (?project=0, ?phone=0)
 import { readFileSync } from 'node:fs';

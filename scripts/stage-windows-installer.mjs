@@ -55,6 +55,8 @@ for (const entry of await readdir(outputDir, { withFileTypes: true })) {
     entry.name === 'win-unpacked' ||
     entry.name === 'builder-debug.yml' ||
     entry.name === 'latest.yml' ||
+    entry.name === 'latest.json' ||
+    entry.name.endsWith('.sig') ||
     ((entry.name.startsWith(`${productName}_`) || entry.name.startsWith(`${productName} `)) &&
       (entry.name.endsWith('.exe') || entry.name.endsWith('.blockmap') || entry.name.endsWith('.zip')));
   if (!isOldBuildOutput) continue;

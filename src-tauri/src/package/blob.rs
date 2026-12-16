@@ -3,6 +3,8 @@
 //! undo/redo and "unchanged since import" checks pointer comparisons.
 
 use serde::Serialize;
+use crate::error::{AppError, AppResult};
+use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -37,6 +39,18 @@ pub struct Blob {
     /// busting in the UI.
     pub rev: u64,
     probe: OnceLock<Probe>,
+    deferred: Option<Deferred>,
+}
+
+struct Deferred {
+    size: usize,
+    read: Box<dyn Fn() -> AppResult<BlobRef> + Send + Sync>,
+}
+
+impl fmt::Debug for Deferred {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Deferred").field("size", &self.size).finish_non_exhaustive()
+    }
 }
 
 pub type BlobRef = Arc<Blob>;
@@ -48,7 +62,32 @@ impl Blob {
             compression,
             rev: NEXT_REV.fetch_add(1, Ordering::Relaxed),
             probe: OnceLock::new(),
+            deferred: None,
         })
+    }
+
+    pub fn deferred(size: usize, probe: Probe, read: impl Fn() -> AppResult<BlobRef> + Send + Sync + 'static) -> BlobRef {
+        Arc::new(Self {
+            data: Vec::new(),
+            compression: Compression::Stored,
+            rev: NEXT_REV.fetch_add(1, Ordering::Relaxed),
+            probe: OnceLock::from(probe),
+            deferred: Some(Deferred { size, read: Box::new(read) }),
+        })
+    }
+
+    pub fn len(&self) -> usize {
+        self.deferred.as_ref().map_or(self.data.len(), |entry| entry.size)
+    }
+
+    pub fn load(self: &Arc<Self>, limit: u64) -> AppResult<BlobRef> {
+        if self.len() as u64 > limit {
+            return Err(AppError::new("limit", "The requested resource exceeds the read limit."));
+        }
+        match self.deferred.as_ref() {
+            Some(entry) => (entry.read)(),
+            None => Ok(self.clone()),
+        }
     }
 
     pub fn probe(&self) -> &Probe {

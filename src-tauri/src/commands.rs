@@ -1,24 +1,29 @@
 //! Tauri commands. Every command runs on a blocking worker thread so the
 //! window stays responsive during large exports or slow device calls.
 
+pub(crate) mod bak_tools;
+
 use crate::adb::{
     self, parse::DeviceEntry, Adb, AdbLocation, AdbLogEntry, Candidate, DeviceDetails, PushResult,
 };
 use crate::store::{self, DownloadProgress, DownloadedTheme, StorePage, StoreQuery, ThemeDetail};
 use crate::error::{AppError, AppResult};
 use crate::package::archive::{self, Limits, WriteEntry};
+use crate::package::bak::writer::{self, ExportMode, ExportResult};
 use crate::package::blob::BlobRef;
 use crate::package::metadata::{self, FieldUpdate, MetadataView, DESCRIPTION_PATH};
 use crate::package::ninepatch::{self, NinePatch, NinePatchUpdate};
 use crate::package::paths;
 use crate::project::history::History;
-use crate::project::snapshot::{snapshot, ProjectSnapshot};
+use crate::project::bak_draft::{self, DraftAction, Identity};
+use crate::project::snapshot::{draft_reply, file_info, snapshot, DraftAnchor, DraftBefore, DraftReply, FileInfo, ProjectSnapshot};
 use crate::project::search::{self, ReplaceResult, ReplaceTarget, SearchOptions, SearchResult};
 use crate::project::{decode_text, BulkResult, ConvertResult, ConflictPolicy, CopyPlanItem, ExportData, ExportEntry, Project};
 use crate::state::{lock, AppState, Screenshot, ScreenshotInfo, MAX_ADB_LOG, MAX_SCREENSHOTS};
 use crate::storage::{self, RecoveryInfo, Settings};
 use crate::validation::{self, ValidationReport};
 use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -53,6 +58,7 @@ where
 fn with_main<T>(state: &AppState, f: impl FnOnce(&mut Project) -> AppResult<T>) -> AppResult<T> {
     let mut guard = lock(&state.main);
     let project = guard.as_mut().ok_or_else(AppError::no_project)?;
+    project.require_editable()?;
     f(project)
 }
 
@@ -205,13 +211,21 @@ pub async fn project_new(app: AppHandle, title: String) -> AppResult<ProjectSnap
 pub async fn project_open(app: AppHandle, path: String) -> AppResult<ProjectSnapshot> {
     blocking(app, move |state, _| {
         let path = PathBuf::from(path);
-        let data = read_limited(&path, MAX_PACKAGE_BYTES, "The package")?;
-        let project = Project::from_bytes(
-            &data,
-            &file_name_of(&path),
-            Some(path.clone()),
-            Limits::default(),
-        )?;
+        let mut reader = std::fs::File::open(&path).map_err(|e| AppError::io("Could not open the package", e))?;
+        let info = reader.metadata()?;
+        if !info.is_file() { return Err(AppError::invalid("Choose a regular package file.")); }
+        let mut data = Vec::new();
+        (&mut reader).take(14).read_to_end(&mut data)?;
+        let name = file_name_of(&path);
+        let project = if data.starts_with(b"MIUI BACKUP") || data.starts_with(b"ANDROID BACKUP") {
+            drop(reader);
+            Project::open_backup(path.clone(), &name)?
+        } else {
+            if info.len() > MAX_PACKAGE_BYTES { return Err(AppError::new("limit", "The package is too large.")); }
+            reader.take(MAX_PACKAGE_BYTES + 1 - data.len() as u64).read_to_end(&mut data)?;
+            if data.len() as u64 > MAX_PACKAGE_BYTES { return Err(AppError::new("limit", "The package is too large.")); }
+            Project::from_bytes(&data, &name, Some(path.clone()), Limits::default())?
+        };
         let snap = snapshot(&project, "main");
         *lock(&state.main) = Some(project);
         *lock(&state.last_autosave) = None;
@@ -224,6 +238,377 @@ pub async fn project_open(app: AppHandle, path: String) -> AppResult<ProjectSnap
 }
 
 #[tauri::command]
+pub async fn bak_select_theme(app: AppHandle, theme: usize) -> AppResult<ProjectSnapshot> {
+    blocking(app, move |state, _| {
+        let source = lock(&state.main).as_ref().and_then(|p| p.backup.as_ref()).map(|b| b.source.clone())
+            .ok_or_else(|| AppError::invalid("Open a Xiaomi backup first."))?;
+        let view = source.theme_files(theme)?;
+        let mut guard = lock(&state.main);
+        let project = guard.as_mut().filter(|p| p.backup.as_ref().is_some_and(|b| Arc::ptr_eq(&b.source, &source)))
+            .ok_or_else(|| AppError::new("bak_stale", "The open backup changed. Select a theme again."))?;
+        project.install_backup_theme(source, theme, view);
+        Ok(snapshot(project, "main"))
+    }).await
+}
+
+#[tauri::command]
+pub async fn bak_extract_component(app: AppHandle, theme: usize, component: usize, destination: String) -> AppResult<()> {
+    blocking(app, move |state, _| {
+        let backup = lock(&state.main).as_ref().and_then(|p| p.backup.as_ref())
+            .filter(|b| b.theme == theme).map(|b| b.source.clone())
+            .ok_or_else(|| AppError::not_found("Select the backup theme again."))?;
+        create_extracted_backup_file(Path::new(&destination), |file| backup.write_component(theme, component, file))
+    }).await
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BakProgress<'a> {
+    op_id: &'a str,
+    phase: &'static str,
+    completed: u64,
+    total: u64,
+}
+
+fn bak_operation<T>(app: &AppHandle, state: &AppState, op_id: Option<String>, run: impl FnOnce(&mut dyn FnMut(&'static str, u64, u64) -> AppResult<()>) -> AppResult<T>) -> AppResult<T> {
+    let cancel = register_op(state, &op_id);
+    let mut last: Option<(&str, Instant)> = None;
+    let result = run(&mut |phase, completed, total| {
+        if cancel.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(AppError::new("cancelled", "Backup operation cancelled."));
+        }
+        if let Some(id) = &op_id {
+            if last.is_none_or(|(name, time)| phase != name || time.elapsed() >= Duration::from_millis(100)) || completed == total {
+                let _ = app.emit("bak-progress", BakProgress { op_id: id, phase, completed, total });
+                last = Some((phase, Instant::now()));
+            }
+        }
+        Ok(())
+    });
+    finish_op(state, &op_id);
+    result
+}
+
+#[derive(Serialize)]
+pub struct BakVerifyResult {
+    integrity: crate::package::bak::IntegritySummary,
+    modules: Vec<crate::package::bak::ModuleView>,
+}
+
+#[tauri::command]
+pub async fn bak_verify_components(app: AppHandle, op_id: Option<String>) -> AppResult<BakVerifyResult> {
+    blocking(app, move |state, app| {
+        let source = lock(&state.main).as_ref().and_then(|p| p.backup.as_ref()).map(|b| b.source.clone())
+            .ok_or_else(AppError::no_project)?;
+        let integrity = bak_operation(app, state, op_id, |report| source.verify_components(|completed, total| report("components", completed, total)))?;
+        let mut guard = lock(&state.main);
+        let backup = guard.as_mut().and_then(|p| p.backup.as_mut()).filter(|b| Arc::ptr_eq(&b.source, &source))
+            .ok_or_else(|| AppError::new("bak_stale", "The open backup changed during verification."))?;
+        source.refresh_integrity(&mut backup.modules);
+        Ok(BakVerifyResult { integrity, modules: backup.modules.clone() })
+    }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BakAssetInfo {
+    #[serde(flatten)]
+    file: FileInfo,
+    original: FileInfo,
+    identity: Option<Identity>,
+    owners: usize,
+    edit_kind: Option<&'static str>,
+}
+
+#[tauri::command]
+pub async fn bak_file_info(app: AppHandle, path: String, rev: u64) -> AppResult<BakAssetInfo> {
+    blocking(app, move |state, _| {
+        let (blob, original, resource, source) = {
+            let guard = lock(&state.main);
+            let project = guard.as_ref().filter(|p| p.backup.is_some()).ok_or_else(AppError::no_project)?;
+            let backup = project.backup.as_ref().unwrap();
+            let blob = project.files.get(&path).filter(|blob| blob.rev == rev).cloned().ok_or_else(bak_draft::stale)?;
+            let original = project.baseline.get(&path).cloned().ok_or_else(bak_draft::stale)?;
+            (blob, original, backup.resource_identity(&path), backup.source.clone())
+        };
+        source.check_source()?;
+        let data = blob.load(64 * 1024 * 1024)?;
+        let modified = !Arc::ptr_eq(&blob, &original);
+        let status = if modified { "modified" } else { "original" };
+        let file = file_info(&path, &data, rev, status);
+        let original_data = if modified { original.load(64 * 1024 * 1024)? } else { data.clone() };
+        let original = file_info(&path, &original_data, original.rev, "original");
+        let (identity, owners) = resource.map_or((None, 0), |(identity, owners)| (Some(identity), owners));
+        let edit_kind = if identity.is_none() || owners != 1 { None }
+            else if !file.nine_patch && file.size <= bak_draft::ASSET_LIMIT && matches!(file.format, Some("PNG" | "JPEG")) { Some("image") }
+            else if file.kind == "xml" && identity.as_ref().is_some_and(bak_draft::editable_xml) && file.size <= bak_draft::XML_LIMIT && std::str::from_utf8(&data.data).is_ok() { Some("xml") }
+            else { None };
+        source.check_source()?;
+        Ok(BakAssetInfo { file, original, identity, owners, edit_kind })
+    }).await
+}
+
+fn edit_bak_asset(state: &AppState, path: &str, rev: u64, base: Option<DraftAnchor>, validate: impl FnOnce(&Identity, &BlobRef) -> AppResult<Option<BlobRef>>) -> AppResult<DraftReply> {
+    let (identity, original) = lock(&state.main).as_ref().ok_or_else(AppError::no_project)?.draft_target(path, rev)?;
+    let replacement = validate(&identity, &original)?;
+    let mut guard = lock(&state.main);
+    let project = guard.as_mut().ok_or_else(AppError::no_project)?;
+    let before = DraftBefore::capture(project, base);
+    project.apply_bak_resource(path, rev, &identity, replacement)?;
+    Ok(draft_reply(project, before))
+}
+
+#[tauri::command]
+pub async fn bak_replace_image(app: AppHandle, path: String, rev: u64, replacement: String, base: Option<DraftAnchor>) -> AppResult<DraftReply> {
+    blocking(app, move |state, _| edit_bak_asset(state, &path, rev, base, |_, original| {
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(replacement)?;
+        if !file.metadata()?.is_file() { return Err(AppError::invalid("Choose a regular image file.")); }
+        file.take(bak_draft::ASSET_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+        bak_draft::replace_image(&path, original, bytes)
+    })).await
+}
+
+#[tauri::command]
+pub async fn bak_write_xml(app: AppHandle, path: String, rev: u64, text: String, base: Option<DraftAnchor>) -> AppResult<DraftReply> {
+    blocking(app, move |state, _| edit_bak_asset(state, &path, rev, base, |identity, original| bak_draft::replace_xml(identity, original, text))).await
+}
+
+#[tauri::command]
+pub async fn bak_draft_action(app: AppHandle, session: u64, action: DraftAction, path: Option<String>, rev: Option<u64>, base: Option<DraftAnchor>) -> AppResult<DraftReply> {
+    blocking(app, move |state, _| {
+        let mut guard = lock(&state.main);
+        let project = guard.as_mut().ok_or_else(AppError::no_project)?;
+        let before = DraftBefore::capture(project, base);
+        project.change_bak_draft(session, action, path.as_deref().zip(rev))?;
+        Ok(draft_reply(project, before))
+    }).await
+}
+
+#[tauri::command]
+pub async fn bak_export_draft_asset(app: AppHandle, path: String, rev: u64, destination: String) -> AppResult<()> {
+    blocking(app, move |state, _| {
+        let guard = lock(&state.main);
+        let project = guard.as_ref().ok_or_else(AppError::no_project)?;
+        let (_, original) = project.draft_target(&path, rev)?;
+        let current = &project.files[&path];
+        if Arc::ptr_eq(current, &original) { return Err(AppError::invalid("This resource has no applied draft change.")); }
+        write_extracted_backup_file(Path::new(&destination), &current.data)
+    }).await
+}
+
+#[tauri::command]
+pub async fn bak_original_text(app: AppHandle, path: String, rev: u64) -> AppResult<String> {
+    blocking(app, move |state, _| {
+        let original = lock(&state.main).as_ref().ok_or_else(AppError::no_project)?.draft_target(&path, rev)?.1;
+        let data = original.load(bak_draft::XML_LIMIT as u64)?;
+        Ok(decode_text(&data.data).0)
+    }).await
+}
+
+#[tauri::command]
+pub async fn bak_export_unmodified(
+    app: AppHandle, source_path: String, parent: String, folder: String, mode: ExportMode, include_companion: bool, op_id: Option<String>, exclude_draft: Option<bool>,
+) -> AppResult<ExportResult> {
+    blocking(app, move |state, app| {
+        let (name, source, companion) = {
+            let guard = lock(&state.main);
+            let project = guard.as_ref()
+                .filter(|project| project.source_path.as_deref() == Some(Path::new(&source_path)))
+                .ok_or_else(|| AppError::not_found("The open backup changed. Choose Export again."))?;
+            let backup = project.backup.as_ref().ok_or_else(|| AppError::invalid("Open a Xiaomi backup first."))?;
+            if backup.draft.dirty() && exclude_draft != Some(true) {
+                return Err(AppError::new("bak_draft_confirmation", "Confirm export of the original backup without the draft changes."));
+            }
+            (project.name.clone(), backup.source.clone(), backup.companion.clone())
+        };
+        let destination = writer::destination(Path::new(&parent), &folder)?;
+        bak_operation(app, state, op_id, |report| {
+            source.export_with_progress(&name, &destination, mode, &companion, include_companion, report)
+        })
+    }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BakModifiedExportCandidate {
+    theme_local_id: String,
+    resource_code: String,
+    local_id: String,
+    archive_path: String,
+    entry_path: Option<String>,
+    display_path: String,
+    bytes: usize,
+    compatible: bool,
+    issues: Vec<String>,
+    rights_binding: Option<crate::package::bak::rights::RightsBindingInfo>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BakModifiedExportPreflight {
+    feature_enabled: bool,
+    can_execute: bool,
+    gate_reason: &'static str,
+    scope: &'static str,
+    total_draft_changes: usize,
+    eligible: bool,
+    blockers: Vec<String>,
+    changes: Vec<BakModifiedExportCandidate>,
+    companion: Option<crate::package::bak::descriptor::DescriptorInfo>,
+    companion_status: &'static str,
+}
+
+#[tauri::command]
+pub async fn bak_modified_export_preflight(app: AppHandle) -> AppResult<BakModifiedExportPreflight> {
+    blocking(app, move |state, _| {
+        let (source, companion, active_theme_id, entries, baselines) = {
+            let guard = lock(&state.main);
+            let project = guard.as_ref().ok_or_else(AppError::no_project)?;
+            let backup = project.backup.as_ref().ok_or_else(|| AppError::invalid("Open a Xiaomi backup first."))?;
+            let entries = backup.draft.draft_entries();
+            let active_theme_id = backup.source.theme_id(backup.theme).to_owned();
+            let baselines: std::collections::HashMap<String, crate::package::blob::BlobRef> = entries
+                .iter()
+                .filter(|(id, _, _)| id.theme == active_theme_id)
+                .filter_map(|(_, path, _)| project.baseline.get(path).cloned().map(|b| (path.clone(), b)))
+                .collect();
+            (backup.source.clone(), backup.companion.clone(), active_theme_id, entries, baselines)
+        };
+        source.check_source()?;
+        let companion_status = companion.status();
+        let companion_info = companion
+            .bytes()
+            .and_then(|bytes| {
+                crate::package::bak::descriptor::inspect(
+                    bytes,
+                    source.len() as u64,
+                    source.header_ref().payload_offset,
+                    source.terminator_len(),
+                )
+                .ok()
+            });
+
+        let mut blockers = Vec::new();
+        let mut changes = Vec::new();
+        let total = entries.len();
+        if total == 0 {
+            blockers.push("No pending draft changes to export.".to_owned());
+        } else if total > 1 {
+            blockers.push(format!(
+                "Prepared modified export scope supports exactly 1 ordinary PNG change (currently {total} pending changes)."
+            ));
+        }
+
+        for (identity, path, blob) in entries {
+            let mut issues = Vec::new();
+            let mut rights_binding = None;
+            let summary = source.module_summary(&identity.code, &identity.local_id);
+            match summary {
+                None => issues.push("Component identity could not be resolved in the open backup.".to_owned()),
+                Some((kind, owners, content_path, expected_sha1)) => {
+                    if !matches!(kind, crate::package::bak::ContentKind::Zip) {
+                        issues.push("Only ZIP-based components are eligible in the single-PNG scope.".to_owned());
+                    }
+                    if owners != 1 {
+                        issues.push(format!("Component is shared by {owners} themes and cannot be modified."));
+                    }
+                    if content_path.as_deref() != Some(identity.archive.as_str()) {
+                        issues.push("Component archive identity does not match the resolved TAR entry.".to_owned());
+                    } else if !crate::package::bak::modified::is_replaceable_tar_path(&source, &identity.archive) {
+                        issues.push("Component TAR record uses an unsupported PAX layout.".to_owned());
+                    }
+                    if let Ok(binding) = crate::package::bak::rights::inspect_component_binding(
+                        &source,
+                        &identity.code,
+                        expected_sha1.as_deref(),
+                    ) {
+                        if binding.blocks_modified_apply_on_stock_rom {
+                            issues.push(binding.summary.clone());
+                        }
+                        rights_binding = Some(binding);
+                    }
+                }
+            }
+            match identity.entry.as_deref() {
+                None => issues.push("Only nested ZIP PNG entries are eligible in the single-PNG scope.".to_owned()),
+                Some(entry) => {
+                    let lower = entry.to_ascii_lowercase();
+                    if !lower.ends_with(".png") {
+                        issues.push("Only ordinary PNG resources are eligible (XML and JPEG are outside this scope).".to_owned());
+                    } else if lower.ends_with(".9.png") {
+                        issues.push("Nine-patch (.9.png) resources are outside the single-PNG scope.".to_owned());
+                    } else if identity.theme == active_theme_id {
+                        if let Some(original_blob) = baselines.get(&path) {
+                            match original_blob.load(crate::project::bak_draft::ASSET_LIMIT as u64) {
+                                Ok(orig) => {
+                                    if let Err(err) = crate::package::bak::modified::validate_png_pair(entry, &orig.data, &blob.data) {
+                                        issues.push(err.message);
+                                    }
+                                }
+                                Err(err) => issues.push(err.message),
+                            }
+                        }
+                    } else if let Err(err) = crate::package::bak::modified::inspect_png_asset(&blob.data) {
+                        issues.push(err.message);
+                    }
+                }
+            }
+            let compatible = issues.is_empty();
+            if !compatible {
+                for issue in &issues {
+                    if !blockers.contains(issue) {
+                        blockers.push(issue.clone());
+                    }
+                }
+            }
+            changes.push(BakModifiedExportCandidate {
+                theme_local_id: identity.theme,
+                resource_code: identity.code,
+                local_id: identity.local_id,
+                archive_path: identity.archive,
+                entry_path: identity.entry,
+                display_path: path,
+                bytes: blob.len(),
+                compatible,
+                issues,
+                rights_binding,
+            });
+        }
+
+        let eligible = total == 1 && blockers.is_empty() && changes.iter().all(|c| c.compatible);
+        Ok(BakModifiedExportPreflight {
+            feature_enabled: false,
+            can_execute: false,
+            gate_reason: crate::package::bak::modified::MODIFIED_EXPORT_GATE_REASON,
+            scope: "single-png-experimental",
+            total_draft_changes: total,
+            eligible,
+            blockers,
+            changes,
+            companion: companion_info,
+            companion_status,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn bak_export_modified(
+    _source_path: String,
+    _parent: String,
+    _folder: String,
+    _include_companion: bool,
+    _include_adjusted_companion: bool,
+    _op_id: Option<String>,
+) -> AppResult<crate::package::bak::modified::ModifiedExportResult> {
+    Err(AppError::new(
+        "bak_modified_export_disabled",
+        crate::package::bak::modified::MODIFIED_EXPORT_GATE_REASON,
+    ))
+}
+
+#[tauri::command]
 pub async fn project_snapshot(app: AppHandle) -> AppResult<Option<ProjectSnapshot>> {
     blocking(app, |state, _| {
         Ok(lock(&state.main).as_ref().map(|p| snapshot(p, "main")))
@@ -231,13 +616,29 @@ pub async fn project_snapshot(app: AppHandle) -> AppResult<Option<ProjectSnapsho
     .await
 }
 
+/// Baseline metadata for changed or removed assets requested by a preview.
+#[tauri::command]
+pub async fn project_original_files(app: AppHandle, paths: Vec<String>) -> AppResult<Vec<FileInfo>> {
+    if paths.len() > 256 {
+        return Err(AppError::new("limit", "Too many original preview assets requested."));
+    }
+    let state = app.state::<AppState>();
+    let guard = lock(&state.main);
+    let project = guard.as_ref().ok_or_else(|| AppError::not_found("No project is open."))?;
+    Ok(paths.iter().filter_map(|path| {
+        project.baseline.get(path).map(|blob| file_info(path, blob, blob.rev, "original"))
+    }).collect())
+}
+
 /// Close the project. The caller has already confirmed discarding changes,
 /// so the recovery copy is removed too.
 #[tauri::command]
 pub async fn project_close(app: AppHandle) -> AppResult<()> {
     blocking(app, |state, _| {
-        *lock(&state.main) = None;
-        storage::clear_recovery(&state.paths);
+        let current = lock(&state.main).take();
+        if !current.is_some_and(|project| project.backup.is_some()) {
+            storage::clear_recovery(&state.paths);
+        }
         Ok(())
     })
     .await
@@ -256,7 +657,7 @@ pub struct TextFile {
 }
 
 #[tauri::command]
-pub async fn file_text(app: AppHandle, slot: Option<String>, path: String) -> AppResult<TextFile> {
+pub async fn file_text(app: AppHandle, slot: Option<String>, path: String, rev: Option<u64>, original: Option<bool>) -> AppResult<TextFile> {
     blocking(app, move |state, _| {
         let guard = if slot.as_deref() == Some("ref") {
             lock(&state.reference)
@@ -264,23 +665,28 @@ pub async fn file_text(app: AppHandle, slot: Option<String>, path: String) -> Ap
             lock(&state.main)
         };
         let project = guard.as_ref().ok_or_else(AppError::no_project)?;
-        let blob = project
-            .files
-            .get(&path)
+        let original = original == Some(true);
+        let file = if original { project.baseline.get(&path) } else { project.files.get(&path) };
+        let blob = file
+            .filter(|blob| if original { rev == Some(blob.rev) } else { project.backup.is_none() || rev.is_none_or(|rev| rev == blob.rev) })
+            .cloned()
             .ok_or_else(|| AppError::not_found(format!("`{path}` is not in the package.")))?;
-        if blob.data.len() > MAX_TEXT_BYTES {
+        drop(guard);
+        if blob.len() > MAX_TEXT_BYTES {
             return Err(AppError::new(
                 "limit",
                 "This file is too large to edit as text.",
             ));
         }
+        let revision = blob.rev;
+        let blob = blob.load(MAX_TEXT_BYTES as u64)?;
         let (text, lossy, bom) = decode_text(&blob.data);
         Ok(TextFile {
             path,
             text,
             lossy,
             bom,
-            rev: blob.rev,
+            rev: revision,
         })
     })
     .await
@@ -704,6 +1110,22 @@ pub async fn files_duplicate(app: AppHandle, paths: Vec<String>) -> AppResult<Pa
     .await
 }
 
+fn write_extracted_backup_file(target: &Path, data: &[u8]) -> AppResult<()> {
+    create_extracted_backup_file(target, |output| Ok(output.write_all(data)?))
+}
+
+fn create_extracted_backup_file(target: &Path, write: impl FnOnce(&mut std::fs::File) -> AppResult<()>) -> AppResult<()> {
+    if !target.is_absolute() {
+        return Err(AppError::invalid("Choose an absolute extraction destination."));
+    }
+    let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(target)
+        .map_err(|error| AppError::io("Could not create the extracted file; choose a new destination", error))?;
+    let result = write(&mut output);
+    drop(output);
+    if result.is_err() { let _ = std::fs::remove_file(target); }
+    result
+}
+
 /// Write one package file to disk (export a single resource).
 #[tauri::command]
 pub async fn file_extract(
@@ -713,7 +1135,7 @@ pub async fn file_extract(
     destination: String,
 ) -> AppResult<()> {
     blocking(app, move |state, _| {
-        let data =
+        let (data, backup) =
             {
                 let guard = if slot.as_deref() == Some("ref") {
                     lock(&state.reference)
@@ -721,11 +1143,18 @@ pub async fn file_extract(
                     lock(&state.main)
                 };
                 let project = guard.as_ref().ok_or_else(AppError::no_project)?;
-                project.files.get(&path).cloned().ok_or_else(|| {
+                let data = if project.backup.is_some() { project.baseline.get(&path) } else { project.files.get(&path) };
+                let data = data.cloned().ok_or_else(|| {
                     AppError::not_found(format!("`{path}` is not in the package."))
-                })?
+                })?;
+                (data, project.backup.is_some())
             };
-        storage::atomic_write(Path::new(&destination), &data.data)
+        if backup {
+            let data = data.load(MAX_ASSET_BYTES)?;
+            write_extracted_backup_file(Path::new(&destination), &data.data)
+        } else {
+            storage::atomic_write(Path::new(&destination), &data.data)
+        }
     })
     .await
 }
@@ -755,7 +1184,7 @@ pub async fn files_extract(
     }
 
     blocking(app, move |state, _| {
-        let entries: Vec<(String, BlobRef)> = {
+        let (entries, backup) = {
             let guard = if slot.as_deref() == Some("ref") {
                 lock(&state.reference)
             } else {
@@ -775,7 +1204,8 @@ pub async fn files_extract(
                         selected_files.push(selection.clone());
                         continue;
                     }
-                    let prefix = if project.containers.contains_key(selection) {
+                    let prefix = if project.containers.contains_key(selection) || (project.backup.is_some()
+                        && project.files.keys().any(|path| paths::split_nested(path).0 == selection.as_str())) {
                         format!("{selection}!/")
                     } else if selection.ends_with('/') {
                         selection.clone()
@@ -794,10 +1224,12 @@ pub async fn files_extract(
             if selected_files.is_empty() {
                 return Err(AppError::invalid("There are no files to export."));
             }
-            selected_files.into_iter().map(|path| {
-                let blob = project.files.get(&path).cloned().ok_or_else(|| AppError::not_found(format!("`{path}` is not in the package.")))?;
+            let entries = selected_files.into_iter().map(|path| {
+                let blob = if project.backup.is_some() { project.baseline.get(&path) } else { project.files.get(&path) };
+                let blob = blob.cloned().ok_or_else(|| AppError::not_found(format!("`{path}` is not in the package.")))?;
                 Ok((path, blob))
-            }).collect::<AppResult<Vec<_>>>()?
+            }).collect::<AppResult<Vec<_>>>()?;
+            (entries, project.backup.is_some())
         };
 
         let root = destination.canonicalize().map_err(|e| AppError::io("Could not open the export folder", e))?;
@@ -844,6 +1276,19 @@ pub async fn files_extract(
                         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                         Err(error) => return Err(AppError::io(format!("Could not create {}", next.display()), error)),
                     }
+                    if backup {
+                        let metadata = std::fs::symlink_metadata(&next)?;
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::fs::MetadataExt;
+                            if metadata.file_attributes() & 0x400 != 0 {
+                                return Err(AppError::invalid("Backup extraction cannot follow a reparse point inside the output folder."));
+                            }
+                        }
+                        if metadata.file_type().is_symlink() {
+                            return Err(AppError::invalid("Backup extraction cannot follow a symbolic link inside the output folder."));
+                        }
+                    }
                     canonical_parent = next.canonicalize().map_err(|e| AppError::io("Could not resolve an export folder", e))?;
                     if !canonical_parent.starts_with(&root) || !canonical_parent.is_dir() {
                         return Err(AppError::invalid("An export path points outside the chosen destination folder."));
@@ -852,6 +1297,9 @@ pub async fn files_extract(
             }
             let name = relative.file_name().ok_or_else(|| AppError::invalid("A package path has no file name."))?;
             let target = canonical_parent.join(name);
+            if backup && std::fs::symlink_metadata(&target).is_ok() {
+                return Err(AppError::conflict("A backup extraction target already exists. Choose an empty folder."));
+            }
             if target.is_dir() {
                 return Err(AppError::invalid(format!("{} is a folder and cannot be replaced by an exported file.", target.display())));
             }
@@ -861,8 +1309,16 @@ pub async fn files_extract(
         let mut written = Vec::with_capacity(planned.len());
         let mut bytes = 0u64;
         for ((_, _, blob), target) in planned.iter().zip(targets) {
-            storage::atomic_write(&target, &blob.data)?;
-            bytes = bytes.saturating_add(blob.data.len() as u64);
+            if backup {
+                let result = blob.load(MAX_ASSET_BYTES).and_then(|data| write_extracted_backup_file(&target, &data.data));
+                if let Err(error) = result {
+                    for file in &written { let _ = std::fs::remove_file(file); }
+                    return Err(error);
+                }
+            } else {
+                storage::atomic_write(&target, &blob.data)?;
+            }
+            bytes = bytes.saturating_add(blob.len() as u64);
             written.push(target.to_string_lossy().into_owned());
         }
         Ok(FilesExtractResult { files: written.len(), paths: written, bytes })
@@ -1227,6 +1683,7 @@ pub async fn autosave(app: AppHandle) -> AppResult<Option<RecoveryInfo>> {
 #[tauri::command]
 pub async fn recovery_restore(app: AppHandle) -> AppResult<ProjectSnapshot> {
     blocking(app, |state, _| {
+        if let Some(project) = lock(&state.main).as_ref() { project.require_editable()?; }
         let (info, file) = storage::read_recovery(&state.paths)
             .ok_or_else(|| AppError::not_found("No recovery copy is available."))?;
         let data = read_limited(&file, MAX_PACKAGE_BYTES, "The recovery copy")?;
@@ -1236,6 +1693,7 @@ pub async fn recovery_restore(app: AppHandle) -> AppResult<ProjectSnapshot> {
             info.source_path.as_ref().map(PathBuf::from),
             Limits::default(),
         )?;
+        project.require_editable()?;
         // Restored work has not been saved to its package yet.
         project.history = History::new(false);
         let snap = snapshot(&project, "main");
@@ -1263,6 +1721,7 @@ pub async fn reference_open(app: AppHandle, path: String) -> AppResult<ProjectSn
         let data = read_limited(&path, MAX_PACKAGE_BYTES, "The reference package")?;
         let project =
             Project::from_bytes(&data, &file_name_of(&path), Some(path), Limits::default())?;
+        project.require_editable()?;
         let snap = snapshot(&project, "ref");
         *lock(&state.reference) = Some(project);
         Ok(snap)
@@ -1903,7 +2362,7 @@ pub async fn adb_list_apps(app: AppHandle, serial: String) -> AppResult<Vec<adb:
             .as_deref()
             .map(|r| r.join("scrcpy").join("scrcpy-server"))
             .filter(|p| p.is_file())
-            .ok_or_else(|| AppError::not_found("The bundled scrcpy server is missing. Reinstall Mi Theme Studio."))?;
+            .ok_or_else(|| AppError::not_found("The bundled scrcpy server is missing. Reinstall HyperOS Theme Studio."))?;
         adb_for(state, app)?.list_apps(&serial, &jar)
     })
     .await
@@ -2123,10 +2582,10 @@ pub async fn mirror_start(app: AppHandle, serial: String, title: Option<String>)
             .resource_dir
             .as_deref()
             .and_then(adb::mirror::bundled)
-            .ok_or_else(|| AppError::not_found("The bundled scrcpy is missing. Reinstall Mi Theme Studio, or run `npm run fetch:scrcpy` in a development checkout."))?;
+            .ok_or_else(|| AppError::not_found("The bundled scrcpy is missing. Reinstall HyperOS Theme Studio, or run `npm run fetch:scrcpy` in a development checkout."))?;
         let adb = adb_for(state, app)?;
         lock(&state.mirror).take();
-        let window_title = title.unwrap_or_else(|| format!("{serial} · Mi Theme Studio"));
+        let window_title = title.unwrap_or_else(|| format!("{serial} · HyperOS Theme Studio"));
         let mirror = adb::mirror::start(&scrcpy, &adb.path, &serial, &window_title, adb.log.clone())?;
         *lock(&state.mirror) = Some(mirror);
         Ok(mirror_status_of(state))
@@ -2168,7 +2627,7 @@ pub async fn stream_start(
             .as_deref()
             .map(|r| r.join("scrcpy").join("scrcpy-server"))
             .filter(|p| p.is_file())
-            .ok_or_else(|| AppError::not_found("The bundled mirror server is missing. Reinstall Mi Theme Studio."))?;
+            .ok_or_else(|| AppError::not_found("The bundled mirror server is missing. Reinstall HyperOS Theme Studio."))?;
         let adb = adb_for(state, app)?;
         lock(&state.stream).take();
         let stream = adb::stream::start(
@@ -2236,14 +2695,32 @@ pub fn stream_key(app: AppHandle, key: String) -> AppResult<()> {
 // ----- nine-patch -------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn ninepatch_info(app: AppHandle, slot: Option<String>, path: String) -> AppResult<NinePatch> {
+pub async fn ninepatch_info(
+    app: AppHandle,
+    slot: Option<String>,
+    path: String,
+    rev: Option<u64>,
+    original: Option<bool>,
+    preview: Option<bool>,
+) -> AppResult<NinePatch> {
     blocking(app, move |state, _| {
         let guard = if slot.as_deref() == Some("ref") { lock(&state.reference) } else { lock(&state.main) };
         let project = guard.as_ref().ok_or_else(AppError::no_project)?;
-        let blob = project
-            .files
-            .get(&path)
+        let preview = preview == Some(true);
+        let original = original == Some(true);
+        let file = if original { project.baseline.get(&path) } else { project.files.get(&path) };
+        let blob = file
+            .filter(|blob| if original || preview { rev == Some(blob.rev) } else { project.backup.is_none() || rev.is_none_or(|rev| rev == blob.rev) })
+            .cloned()
             .ok_or_else(|| AppError::not_found(format!("`{path}` is not in the package.")))?;
+        drop(guard);
+        let blob = blob.load(if preview { 256 * 1024 } else { MAX_ASSET_BYTES })?;
+        if preview {
+            let probe = blob.probe();
+            if !probe.width.is_some_and(|w| (1..=512).contains(&w)) || !probe.height.is_some_and(|h| (1..=512).contains(&h)) {
+                return Err(AppError::new("limit", "The nine-patch exceeds the preview dimensions."));
+            }
+        }
         ninepatch::read(&blob.data)
     })
     .await

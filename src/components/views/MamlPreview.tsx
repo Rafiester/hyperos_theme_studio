@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import { AlertTriangle, AlignCenterVertical, ArrowLeftRight, BatteryCharging, CalendarDays, Circle as CircleIcon, CircleDashed, Clock, ClipboardPaste, Copy, CopyPlus, Footprints, Group as GroupIcon, Ungroup as UngroupIcon, FileArchive, Image as ImageIcon, Info, Loader2, Minus, Package, PackagePlus, Pause, Play, Plus, RectangleHorizontal, Sparkles, Trash2, Type, X, Zap, CloudSun, BatteryMedium } from 'lucide-react';
 import { api, errorMessage, resourceUrl } from '../../lib/api';
 import { evalNumber, evalString, evaluate, formatDate, formatWithParas, systemVars, type Vars } from '../../lib/maml';
+import { mamlGlyphPath, safeMamlPath } from '../../lib/phonePreviewAssets';
 import { BASIC_BLOCKS, LOCK_BLOCKS, imageBlock, insertBlock, pageGroupOrdinal, type LockBlock } from '../../lib/mamlBlocks';
 import { openGuide } from '../../state/guide';
 import { BLOCK_IDS } from '../../lib/mamlRecipes';
@@ -30,7 +31,7 @@ import { KeyCast } from './KeyCast';
 const SKIP = new Set(['Var', 'VariableBinders', 'ExternalCommands', 'Trigger', 'Triggers', 'MusicControl', 'Pressed', 'PressedState', 'ReachedState', 'EndPoint', 'Path', 'FolmeState', 'FolmeConfig', 'Function', 'Array', 'Slider', 'Permanence', 'Sound', 'Item', 'AniFrame', 'Position', 'Alpha', 'Rotation', 'Size', 'Source', 'Mask', 'VarArray', 'Vars', 'Items']);
 const CONTAINERS = new Set(['Group', 'Button', 'Unlocker', 'StartPoint', 'Normal', 'NormalState', 'Layer', 'FramerateController', 'AutoScaleGroup', 'ScreenElementsGroup']);
 /** Elements a person can click and edit; groups are reached from a child. */
-export const DRAWABLE = new Set(['Video', 'Image', 'Text', 'DateTime', 'Time', 'ImageNumber', 'Rectangle', 'Circle', 'Ellipse', 'Arc', 'Line', 'Wallpaper']);
+export const DRAWABLE = new Set(['Video', 'Image', 'Text', 'DateTime', 'Time', 'ImageNumber', 'ImageChars', 'Rectangle', 'Circle', 'Ellipse', 'Arc', 'Line', 'Wallpaper']);
 
 export function argb(value: string | null, fallback = '#ffffff') {
   const v = (value ?? '').trim();
@@ -52,13 +53,34 @@ interface Ctx {
   unknown: Set<string>;
   /** Where a file is loaded from (the theme by default; inventory pictures are in memory). */
   url?: (f: FileInfo) => string;
+  wallpaperFit?: 'cover' | 'contain';
+  mediaBudget?: Set<FileInfo>;
+  missing: Set<string>;
+  layers: number;
 }
 
 const urlOf = (ctx: Ctx, f: FileInfo): string => (ctx.url ? ctx.url(f) : resourceUrl(ctx.slot, f.path, f.rev));
 
-function fileFor(ctx: Pick<Ctx, 'dir' | 'files'>, src: string) {
+function fileFor(ctx: Pick<Ctx, 'dir' | 'files' | 'mediaBudget'> & Partial<Pick<Ctx, 'unknown' | 'missing'>>, src: string) {
+  if (!safeMamlPath(src)) {
+    ctx.unknown?.add('Unsafe resource path');
+    return;
+  }
   const clean = src.replace(/^\/+/, '');
-  return ctx.files.get(`${ctx.dir}${clean}`) ?? ctx.files.get(`${ctx.dir}${clean}`.toLowerCase());
+  const file = ctx.files.get(`${ctx.dir}${clean}`) ?? ctx.files.get(`${ctx.dir}${clean}`.toLowerCase());
+  if (!file) {
+    if (ctx.missing && ctx.missing.size < 12) ctx.missing.add(clean);
+    return;
+  }
+  if (ctx.mediaBudget) {
+    if (file.kind !== 'image' || file.size > 2 * 1024 * 1024 || (ctx.mediaBudget.size >= 96 && !ctx.mediaBudget.has(file))) {
+      ctx.unknown?.add('Unsupported or over-limit scene image');
+      return;
+    }
+    ctx.mediaBudget.add(file);
+    if (file.ninePatch) ctx.unknown?.add('MAML nine-patch drawn as a raster');
+  }
+  return file;
 }
 
 // ---------- animations ----------
@@ -234,7 +256,9 @@ function fontWeightOf(el: Element, bold: boolean) {
  * xfermodeNum="5"/> shows only inside the digits drawn before it. The pieces
  * stay in the page, invisible, so they can still be clicked and outlined.
  */
-function LayeredGroup({ style, mk, tag, children }: { style: CSSProperties; mk: number; tag: string; children: ReactNode }) {
+function LayeredGroup({ style, mk, tag, children, bounded, wallpaperFit }: {
+  style: CSSProperties; mk: number; tag: string; children: ReactNode; bounded?: boolean; wallpaperFit?: 'cover' | 'contain';
+}) {
   const box = useRef<HTMLDivElement>(null);
   const pieces = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -247,8 +271,12 @@ function LayeredGroup({ style, mk, tag, children }: { style: CSSProperties; mk: 
     if (!host || !wrap || !cv || !root) return;
     const W = root.offsetWidth;
     const H = root.offsetHeight;
-    if (cv.width !== W) cv.width = W;
-    if (cv.height !== H) cv.height = H;
+    if (!W || !H) return;
+    const backingScale = bounded ? Math.min(1, 640 / W, 880 / H) : 1;
+    const backingW = Math.ceil(W * backingScale);
+    const backingH = Math.ceil(H * backingScale);
+    if (cv.width !== backingW) cv.width = backingW;
+    if (cv.height !== backingH) cv.height = backingH;
     // The canvas covers the whole screen, from the screen's origin.
     const rr = root.getBoundingClientRect();
     const k = rr.width / W || 1;
@@ -259,7 +287,7 @@ function LayeredGroup({ style, mk, tag, children }: { style: CSSProperties; mk: 
     cv.style.height = `${H}px`;
     const g = cv.getContext('2d');
     if (!g) return;
-    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.setTransform(backingScale, 0, 0, backingScale, 0, 0);
     g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, W, H);
     const cr = cv.getBoundingClientRect();
@@ -295,8 +323,8 @@ function LayeredGroup({ style, mk, tag, children }: { style: CSSProperties; mk: 
         const img = n as HTMLImageElement;
         if (!img.complete || !img.naturalWidth) waiting.push(img);
         else if (wall) {
-          // The wallpaper covers the screen, centred.
-          const s = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+          const fit = wallpaperFit === 'contain' ? Math.min : Math.max;
+          const s = fit(W / img.naturalWidth, H / img.naturalHeight);
           g.drawImage(img, (W - img.naturalWidth * s) / 2, (H - img.naturalHeight * s) / 2, img.naturalWidth * s, img.naturalHeight * s);
         } else g.drawImage(img, x, y, w, h);
       } else if (n.dataset.mt === 'Text' || n.dataset.mt === 'DateTime') {
@@ -331,8 +359,6 @@ function LayeredGroup({ style, mk, tag, children }: { style: CSSProperties; mk: 
   );
 }
 
-const digitFile = (base: string, ch: string) => base.replace(/(\.[a-z0-9]+)$/i, `_${/[0-9]/.test(ch) ? ch : ch === '-' ? 'minus' : 'dot'}$1`);
-
 function renderNodes(parent: Element, ctx: Ctx): ReactNode[] {
   const out: ReactNode[] = [];
   for (const el of Array.from(parent.children)) {
@@ -345,18 +371,21 @@ function renderNodes(parent: Element, ctx: Ctx): ReactNode[] {
     if (tag === 'Wallpaper') {
       const b = el.hasAttribute('blur') ? evalNumber(el.getAttribute('blur'), ctx.vars) : 0;
       const a = el.hasAttribute('alpha') ? Math.min(1, Math.max(0, evalNumber(el.getAttribute('alpha'), ctx.vars, 255) / 255)) : 1;
-      if (ctx.wallpaper) out.push(<img crossOrigin="anonymous" key={key} data-mk={mk} data-mt={tag} {...fx(el, ctx)} src={urlOf(ctx, ctx.wallpaper)} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: b > 0 ? `blur(${blurPx(b)}px)` : undefined, opacity: a < 1 ? a : undefined }} draggable={false} />);
+      if (ctx.wallpaper) out.push(<img crossOrigin="anonymous" key={key} data-mk={mk} data-mt={tag} {...fx(el, ctx)} src={urlOf(ctx, ctx.wallpaper)} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: ctx.wallpaperFit ?? 'cover', filter: b > 0 ? `blur(${blurPx(b)}px)` : undefined, opacity: a < 1 ? a : undefined }} draggable={false} />);
       continue;
     }
     if (CONTAINERS.has(tag)) {
-      if (el.getAttribute('layered') === 'true' || Array.from(el.children).some((c) => c.hasAttribute('xfermodeNum') || c.hasAttribute('xfermode'))) {
+      const layered = el.getAttribute('layered') === 'true' || Array.from(el.children).some((c) => c.hasAttribute('xfermodeNum') || c.hasAttribute('xfermode'));
+      if (layered && (!ctx.mediaBudget || ctx.layers < 12)) {
+        ctx.layers++;
         out.push(
-          <LayeredGroup key={key} mk={mk} tag={tag} style={place(el, ctx, anim)}>
+          <LayeredGroup key={key} mk={mk} tag={tag} style={place(el, ctx, anim)} bounded={!!ctx.mediaBudget} wallpaperFit={ctx.wallpaperFit}>
             {renderNodes(el, ctx)}
           </LayeredGroup>,
         );
         continue;
       }
+      if (layered) ctx.unknown.add('Additional blend layers are approximated');
       // A Button's x / y / w / h is only its touch area: what it draws is placed in the parent's coordinates.
       const style = tag === 'Button' ? { ...place(el, ctx, anim), left: 0, top: 0, width: undefined, height: undefined, transform: undefined } : place(el, ctx, anim);
       out.push(
@@ -373,6 +402,10 @@ function renderNodes(parent: Element, ctx: Ctx): ReactNode[] {
       continue;
     }
     if (tag === 'Video') {
+      if (ctx.mediaBudget) {
+        ctx.unknown.add('Video playback');
+        continue;
+      }
       const src = el.getAttribute('src') ?? '';
       const file = src ? fileFor(ctx, src) : undefined;
       if (file) out.push(<video crossOrigin="anonymous" key={key} data-mk={mk} data-mt={tag} src={urlOf(ctx, file)} muted loop autoPlay playsInline style={{ ...place(el, ctx, anim), objectFit: 'cover' }} />);
@@ -462,14 +495,18 @@ function renderNodes(parent: Element, ctx: Ctx): ReactNode[] {
       );
       continue;
     }
-    if (tag === 'Time' || tag === 'ImageNumber') {
+    if (tag === 'Time' || tag === 'ImageNumber' || tag === 'ImageChars') {
       // Digit images: time.png → time_0.png … time_9.png and time_dot.png.
       const base = el.getAttribute('src') ?? (tag === 'Time' ? 'time.png' : 'number.png');
-      const text = tag === 'Time' ? formatDate(el.hasAttribute('formatExp') ? evalString(el.getAttribute('formatExp'), ctx.vars) : (el.getAttribute('format') ?? 'HH:mm'), ctx.now) : String(Math.trunc(evalNumber(el.getAttribute('number') ?? el.getAttribute('numberExp'), ctx.vars)));
+      const text = tag === 'Time' ? formatDate(el.hasAttribute('formatExp') ? evalString(el.getAttribute('formatExp'), ctx.vars) : (el.getAttribute('format') ?? 'HH:mm'), ctx.now)
+        : tag === 'ImageChars' ? evalString(el.getAttribute('string'), ctx.vars)
+        : String(Math.trunc(evalNumber(el.getAttribute('number') ?? el.getAttribute('numberExp'), ctx.vars)));
+      const glyphs = new Map((el.getAttribute('charNameMap') ?? '').split(',').flatMap(pair =>
+        /^(.)([\w-]+)$/.test(pair) ? [[pair[0], pair.slice(1)] as const] : []));
       out.push(
         <div key={key} data-mk={mk} data-mt={tag} {...fx(el, ctx)} style={{ ...place(el, ctx, anim), display: 'flex', gap: evalNumber(el.getAttribute('space'), ctx.vars) }}>
-          {[...text].map((ch, j) => {
-            const f = fileFor(ctx, digitFile(base, ch));
+          {[...text.slice(0, 64)].map((ch, j) => {
+            const f = fileFor(ctx, mamlGlyphPath(base, ch, glyphs));
             return f ? <img crossOrigin="anonymous" key={j} src={urlOf(ctx, f)} alt="" draggable={false} /> : null;
           })}
         </div>,
@@ -664,13 +701,13 @@ export function findPages(doc: Document | null): LockPages | null {
 /** The pages of the theme's lock screen (null for a single-page one), without drawing it. */
 export function useLockPages() {
   const manifest = useStore((s) => (s.project ? partManifests(s.project.files, 'lockscreen')[0] : undefined));
-  const draft = useStore((s) => (manifest ? s.drafts[manifest.path]?.text : undefined));
+  const draft = useStore((s) => (manifest && !s.project?.bak ? s.drafts[manifest.path]?.text : undefined));
   const [saved, setSaved] = useState<string | null>(null);
   useEffect(() => {
     if (!manifest) return setSaved(null);
     let cancelled = false;
     api
-      .fileText(manifest.path, 'main')
+      .fileText(manifest.path, 'main', manifest.rev)
       .then((r) => !cancelled && setSaved(r.text))
       .catch(() => !cancelled && setSaved(null));
     return () => {
@@ -711,16 +748,21 @@ export interface SceneOptions {
   /** Content provider columns (live weather) instead of the sample ones. */
   columns?: Record<string, string[]>;
   url?: (f: FileInfo) => string;
+  bounded?: boolean;
+  wallpaperFit?: 'cover' | 'contain';
 }
 
 /** Lay a parsed layout out and draw it: what the phone shows right now. */
 export function buildScene(doc: Document, ord: Map<Element, number>, o: SceneOptions) {
   const root = doc.documentElement;
   const lock = root.tagName === 'Lockscreen';
-  const sw = Number(root.getAttribute('screenWidth')) || 1080;
-  const w = lock ? sw : Number(root.getAttribute('width')) || Number(root.getAttribute('w')) || sw;
-  const h = lock ? Math.round(sw * o.phone) : o.aspect ? Math.round(w * o.aspect) : Number(root.getAttribute('height')) || Number(root.getAttribute('h')) || Math.round(sw * 0.46);
-  const ctx: Ctx = { vars: systemVars(w, h, o.now), dir: o.dir, files: o.files, wallpaper: o.wallpaper, now: o.now, t: o.t, slot: o.slot, ord, unknown: new Set(), url: o.url };
+  const phone = lock || /^aod$/i.test(root.tagName);
+  const dimension = (value: number) => o.bounded ? Math.max(1, Math.min(8192, value)) : value;
+  const sw = dimension(Number(root.getAttribute('screenWidth')) || 1080);
+  const w = dimension(phone ? sw : Number(root.getAttribute('width')) || Number(root.getAttribute('w')) || sw);
+  const h = dimension(phone ? (o.bounded && Number(root.getAttribute('screenHeight'))) || Math.round(sw * o.phone) : o.aspect ? Math.round(w * o.aspect) : Number(root.getAttribute('height')) || Number(root.getAttribute('h')) || Math.round(sw * 0.46));
+  const ctx: Ctx = { vars: systemVars(w, h, o.now), dir: o.dir, files: o.files, wallpaper: o.wallpaper, now: o.now, t: o.t, slot: o.slot, ord,
+    unknown: new Set(), missing: new Set(), layers: 0, url: o.url, wallpaperFit: o.wallpaperFit, mediaBudget: o.bounded ? new Set() : undefined };
   if (ctx.wallpaper) {
     ctx.vars.set('wall.bmp_width', ctx.wallpaper.width ?? w);
     ctx.vars.set('wall.bmp_height', ctx.wallpaper.height ?? h);
@@ -748,7 +790,8 @@ export function buildScene(doc: Document, ord: Map<Element, number>, o: SceneOpt
   }
   const nodes = renderNodes(root, ctx);
   const hasWallpaper = lock && root.getElementsByTagName('Wallpaper').length > 0;
-  return { w, h, lock, nodes, unknown: [...ctx.unknown], hasWallpaper, wallpaper: ctx.wallpaper, slot: o.slot, vars: ctx.vars };
+  return { w, h, lock, nodes, unknown: [...ctx.unknown], missing: [...ctx.missing], hasWallpaper, wallpaper: ctx.wallpaper,
+    wallpaperUrl: ctx.wallpaper && urlOf(ctx, ctx.wallpaper), wallpaperFit: o.wallpaperFit, slot: o.slot, vars: ctx.vars };
 }
 
 /** Manifests of a part, the main one first (the lock screen's advance/manifest.xml). */
@@ -760,6 +803,15 @@ function partManifests(files: FileInfo[], componentId: string) {
 
 /** The piece selected on the Lock screen page (shared with the side phone, which can pick one). */
 export const useMamlSelection = create<{ path: string | null; ord: number | null; extra: number[] }>(() => ({ path: null, ord: null, extra: [] }));
+
+export function parseMamlLayout(text: string) {
+  const parser = new DOMParser();
+  let doc = parser.parseFromString(text, 'text/xml');
+  if (doc.querySelector('parsererror')) doc = parser.parseFromString(lenientXml(text), 'text/xml');
+  if (doc.querySelector('parsererror')) return { doc: null, elements: [] as Element[] };
+  const elements = Array.from(doc.getElementsByTagName('*'));
+  return { doc, elements, ord: new Map(elements.map((element, i) => [element, i])) };
+}
 
 /**
  * Parses a part's layout and builds the scene. Re-runs whenever the manifest
@@ -789,7 +841,7 @@ export function useMamlScene(
   const projectFiles = useMemo(() => snapshot?.files ?? [], [snapshot]);
   const manifests = useMemo(() => partManifests(projectFiles, componentId), [projectFiles, componentId]);
   const manifest = manifests.find((m) => m.path === opts.path) ?? manifests[0];
-  const draft = useStore((s) => (slot === 'main' && manifest ? s.drafts[manifest.path]?.text : undefined));
+  const draft = useStore((s) => (slot === 'main' && manifest && !s.project?.bak ? s.drafts[manifest.path]?.text : undefined));
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
@@ -811,10 +863,18 @@ export function useMamlScene(
           setT(ts - start);
           setNow(new Date());
         }
-        raf = requestAnimationFrame(frame);
+        if (!document.hidden) raf = requestAnimationFrame(frame);
       };
-      raf = requestAnimationFrame(frame);
-      return () => cancelAnimationFrame(raf);
+      const visibility = () => {
+        cancelAnimationFrame(raf);
+        if (!document.hidden) raf = requestAnimationFrame(frame);
+      };
+      visibility();
+      document.addEventListener('visibilitychange', visibility);
+      return () => {
+        cancelAnimationFrame(raf);
+        document.removeEventListener('visibilitychange', visibility);
+      };
     }
     const id = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(id);
@@ -827,7 +887,7 @@ export function useMamlScene(
     }
     let cancelled = false;
     api
-      .fileText(manifest.path, slot)
+      .fileText(manifest.path, slot, manifest.rev)
       .then((r) => {
         if (cancelled) return;
         setSaved(r.text.replace(/^﻿/, ''));
@@ -846,7 +906,7 @@ export function useMamlScene(
     if (!configFile) return setConfigText(null);
     let cancelled = false;
     api
-      .fileText(configFile.path, slot)
+      .fileText(configFile.path, slot, configFile.rev)
       .then((r) => !cancelled && setConfigText(r.text))
       .catch(() => !cancelled && setConfigText(null));
     return () => {
@@ -859,16 +919,7 @@ export function useMamlScene(
   const transform = opts.transform;
   const shown = useMemo(() => (own !== null && transform ? transform(own) : own), [own, transform]);
   const text = own;
-  const parsed = useMemo(() => {
-    const text = shown;
-    if (text === null) return null;
-    let doc = new DOMParser().parseFromString(text, 'text/xml');
-    // Draw what the phone draws: retry with the slips its parser forgives (a repeated attribute, a bare &).
-    if (doc.querySelector('parsererror')) doc = new DOMParser().parseFromString(lenientXml(text), 'text/xml');
-    if (doc.querySelector('parsererror')) return { doc: null, elements: [] as Element[] };
-    const elements = Array.from(doc.getElementsByTagName('*'));
-    return { doc, elements, ord: new Map(elements.map((e, i) => [e, i])) };
-  }, [shown]);
+  const parsed = useMemo(() => shown === null ? null : parseMamlLayout(shown), [shown]);
   // Keep the last good drawing while a half-typed edit is not valid XML.
   const lastGood = useRef<typeof parsed>(null);
   if (parsed?.doc) lastGood.current = parsed;
@@ -1540,7 +1591,7 @@ export function MamlCanvas({
       onPointerLeave={() => !drag.current && setHover(null)}
     >
       {scene.lock && !scene.hasWallpaper && scene.wallpaper && (
-        <img crossOrigin="anonymous" src={resourceUrl(scene.slot, scene.wallpaper.path, scene.wallpaper.rev)} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }} draggable={false} />
+        <img crossOrigin="anonymous" src={scene.wallpaperUrl} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: scene.wallpaperFit ?? 'cover', pointerEvents: 'none' }} draggable={false} />
       )}
       {scene.nodes}
       {editable && boxes.hover && !drag.current && <div className="maml-hover" style={{ left: boxes.hover.l, top: boxes.hover.t, width: boxes.hover.w, height: boxes.hover.h, borderWidth: 1.5 * inv }} />}
@@ -1568,9 +1619,9 @@ export function MamlCanvas({
  * The theme's real lock screen for the phone mock-ups, filling a screen of
  * `width` × `height`, animations playing. `onPick` makes its pieces clickable.
  */
-export function PhoneLockScreen({ width, height, font, onPick, page }: { width: number; height: number; font?: string; onPick?: (path: string, ord: number | null) => void; page?: { name: string; value: number } | null }) {
+export function PhoneLockScreen({ width, height, font, onPick, page, animate = true }: { width: number; height: number; font?: string; onPick?: (path: string, ord: number | null) => void; page?: { name: string; value: number } | null; animate?: boolean }) {
   // Lay the layout out for this screen's shape, as the phone does (screen_height follows the aspect ratio).
-  const { scene, manifest } = useMamlScene('lockscreen', { animate: true, ratio: width ? Math.round((height / width) * 1e4) / 1e4 : undefined, overrides: page ? { [page.name]: page.value } : null });
+  const { scene, manifest } = useMamlScene('lockscreen', { animate, ratio: width ? Math.round((height / width) * 1e4) / 1e4 : undefined, overrides: page ? { [page.name]: page.value } : null });
   if (!scene || !scene.lock || !width) return null;
   const scale = Math.max(width / scene.w, height / scene.h);
   return (
@@ -1613,8 +1664,8 @@ export function PhoneWidget({ path, width, height, font }: { path: string; width
 }
 
 /** A part's layout scaled to fit its box (Swap dialog previews), main or reference package. */
-export function MamlFit({ componentId, slot = 'main' }: { componentId: string; slot?: Slot }) {
-  const { scene } = useMamlScene(componentId, { slot });
+export function MamlFit({ componentId, slot = 'main', path }: { componentId: string; slot?: Slot; path?: string }) {
+  const { scene, error } = useMamlScene(componentId, { slot, path });
   const snapshot = useStore((s) => (slot === 'ref' ? s.reference : s.project));
   const font = usePackageFont(useMemo(() => themeFontFile(snapshot?.files ?? []), [snapshot]), slot).family ?? undefined;
   const box = useRef<HTMLDivElement>(null);
@@ -1634,6 +1685,8 @@ export function MamlFit({ componentId, slot = 'main' }: { componentId: string; s
         <div className={`maml-frame ${scene.lock ? 'is-phone is-small' : ''}`} style={{ width: scene.w * scale, height: scene.h * scale }}>
           <MamlCanvas scene={scene} scale={scale} font={font} />
         </div>
+      ) : error ? (
+        <span className="muted">{error}</span>
       ) : (
         <Loader2 className="spin" />
       )}

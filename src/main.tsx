@@ -2,8 +2,10 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import '@fontsource-variable/dm-sans';
+import './styles/tokens.css';
 import './styles/app.css';
 import './styles/shell.css';
+import './styles/preview-workspace.css';
 import './styles/settings.css';
 import './styles/assistant.css';
 

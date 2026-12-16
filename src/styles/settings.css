@@ -56,9 +56,10 @@
 .zoom-value { min-width: 56px; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-3); color: var(--text); font-size: var(--fs-sm); cursor: pointer; font-variant-numeric: tabular-nums; }
 .zoom-value:hover { border-color: var(--line-strong); }
 
-.about-card { display: flex; align-items: center; gap: 16px; padding: 18px; margin-bottom: 28px; border: 1px solid var(--line); border-radius: 12px; background: radial-gradient(120% 140% at 0% 0%, rgba(255, 106, 26, 0.12), transparent 60%), var(--bg-2); }
-.about-mark { width: 48px; height: 48px; border-radius: 14px; font-size: 19px; }
+.about-card { display: flex; align-items: center; gap: 16px; padding: 18px; margin-bottom: 28px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); }
+.about-mark { width: 48px; height: 48px; border-radius: 10px; }
 .about-name { font-size: var(--fs-lg); font-weight: 600; }
+.about-lead { margin: 4px 0 0; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.4; }
 .changelog-card { display: flex; flex-direction: column; }
 .changelog-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; width: 100%; padding: 13px 18px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .changelog-item + .changelog-item { border-top: 1px solid var(--line); }

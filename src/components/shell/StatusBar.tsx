@@ -1,10 +1,10 @@
-import { AlertTriangle, CircleCheck, CircleX, HardDrive, History, Loader2, Smartphone } from 'lucide-react';
+import { AlertTriangle, CircleCheck, CircleX, HardDrive, History, Loader2, ShieldCheck, Smartphone } from 'lucide-react';
 import { useStore, setState, updateLayout } from '../../state/store';
 import { formatBytes, formatTime, plural } from '../../lib/format';
-import { openSingleton, cancelOperations, operations } from '../../state/actions';
+import { openSingleton, goTo, cancelOperations, operations } from '../../state/actions';
 import { useDeviceSummary } from './deviceSummary';
 
-export function StatusBar() {
+export function StatusBar({ backup }: { backup?: { editing: boolean; total: number; showChanges: () => void } }) {
   const project = useStore((s) => s.project);
   const validation = useStore((s) => s.validation);
   const validating = useStore((s) => s.validating);
@@ -22,8 +22,16 @@ export function StatusBar() {
 
   return (
     <footer className="statusbar">
-      {project ? (
+      {backup ? (
         <>
+          <span className="sb-item">BAK</span>
+          <span className="sb-item status-protected"><ShieldCheck /> Original protected</span>
+          <span className="sb-item">{backup.editing ? 'Draft editing' : 'Inspecting'}</span>
+          <button className="sb-item" onClick={backup.showChanges} title="Show pending changes">{plural(backup.total, 'pending change')}</button>
+        </>
+      ) : project ? (
+        <>
+          <span className="sb-item">{(project.format ?? 'mtz').toUpperCase()}</span>
           <span className="sb-item" title={project.sourcePath ?? 'Not saved yet'}>
             <HardDrive /> {plural(project.files.length, 'file')} · {formatBytes(project.totalBytes)}
           </span>
@@ -40,7 +48,7 @@ export function StatusBar() {
             )}
             {validation ? `${validation.errors} errors · ${validation.warnings} warnings` : 'Not validated'}
           </button>
-          <button className="sb-item" onClick={() => showDock('history')} title="Edit history">
+          <button className="sb-item" onClick={() => goTo('changes')} title="Edit history">
             <History /> {project.history.filter((h) => h.done).length} edits
           </button>
           {settings?.autosaveEnabled && (
@@ -52,7 +60,7 @@ export function StatusBar() {
       ) : (
         <span className="sb-item">Ready</span>
       )}
-      {progress && (
+      {!backup && progress && (
         <span className="sb-item" style={{ minWidth: 160 }}>
           {progress.stage === 'write' ? `Writing ${progress.done}/${progress.total}` : progress.stage === 'verify' ? 'Verifying…' : progress.stage === 'write-file' ? 'Writing file…' : 'Preparing…'}
           <span className="progress grow" style={{ width: 70 }}>
@@ -64,17 +72,17 @@ export function StatusBar() {
       {busy && (
         <span className="sb-item">
           <Loader2 className="spin" /> {busy}
-          {operations.size > 0 && (
+          {!backup && operations.size > 0 && (
             <button className="btn btn-ghost btn-sm" onClick={() => void cancelOperations()}>
               Cancel
             </button>
           )}
         </span>
       )}
-      <button className="sb-item" onClick={() => openSingleton('device')} title={device.title}>
+      {!backup && <button className="sb-item" onClick={() => openSingleton('device')} title={device.title}>
         <span className={`dot dot-${device.tone}`} />
         <Smartphone /> {device.label}
-      </button>
+      </button>}
     </footer>
   );
 }

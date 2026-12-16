@@ -205,14 +205,32 @@ class Parser {
 }
 
 const cache = new Map<string, Tok[]>();
+export const MAML_EXPRESSION_LIMIT = 2048;
+
+export function unsupportedMamlFunctions(expression: string) {
+  if (expression.length > MAML_EXPRESSION_LIMIT) return ['expression length limit'];
+  const tokens = lex(expression);
+  return [...new Set(tokens.flatMap((token, i) => {
+    const next = tokens[i + 1];
+    return token.t === 'id' && next?.t === 'op' && next.v === '(' && !FUNCTION_NAMES.has(token.v) ? [token.v] : [];
+  }))];
+}
 
 export function evaluate(expression: string | null | undefined, vars: Vars, fallback: Value = 0): Value {
-  if (expression === null || expression === undefined || expression.trim() === '') return fallback;
+  if (!expression || expression.length > MAML_EXPRESSION_LIMIT || expression.trim() === '') return fallback;
   try {
     let toks = cache.get(expression);
-    if (!toks) cache.set(expression, (toks = lex(expression)));
+    if (!toks) {
+      toks = lex(expression);
+      if (toks.length > 512) return fallback;
+      if (cache.size >= 1024) {
+        const first = cache.keys().next().value;
+        if (first !== undefined) cache.delete(first);
+      }
+      cache.set(expression, toks);
+    }
     const v = new Parser(toks, vars).parse();
-    return typeof v === 'number' && !Number.isFinite(v) ? fallback : v;
+    return typeof v === 'string' ? v.slice(0, MAML_EXPRESSION_LIMIT) : Number.isFinite(v) ? v : fallback;
   } catch {
     return fallback;
   }

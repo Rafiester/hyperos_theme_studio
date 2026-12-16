@@ -1,9 +1,10 @@
 // Settings: a large panel with searchable sections on the left and cards of
 // setting rows (title + description, control on the right) on the right.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Bot, ExternalLink, Loader2, RefreshCw, FolderOpen, Info, Keyboard, MonitorSmartphone, Palette, RotateCcw, Search, Settings2, ShoppingBag, Smartphone, X, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react';
+import { Bot, ExternalLink, Loader2, RefreshCw, FolderOpen, Info, Keyboard, Palette, RotateCcw, Search, Settings2, ShoppingBag, Smartphone, X, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react';
 import { COMMANDS } from '../../state/commands';
 import { closeDialog, updateLayout, useStore } from '../../state/store';
+import { setAppearance, useAppearance } from '../../state/appearance';
 import { DEFAULT_LAYOUT } from '../../state/store';
 import * as A from '../../state/actions';
 import { MAX_ZOOM, MIN_ZOOM, resetZoom, setZoom, useZoom, zoomIn, zoomOut } from '../../state/zoom';
@@ -13,12 +14,13 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { AI_PROVIDERS, providerPreset } from '../../lib/aiProviders';
 import { errorMessage } from '../../lib/api';
 import { chooseProvider, detectAiproxy, isConfigured, loadAiSettings, refreshModels, updateAiSettings, useAssistant } from '../../state/assistant';
+import { BrandMark } from '../common/BrandMark';
 
 export type SettingsSection = 'general' | 'appearance' | 'phone' | 'store' | 'ai' | 'keys' | 'about';
 
 const SECTIONS: { id: SettingsSection; label: string; icon: LucideIcon; keywords: string }[] = [
   { id: 'general', label: 'General', icon: Settings2, keywords: 'recovery autosave backup save interval data folder' },
-  { id: 'appearance', label: 'Appearance', icon: Palette, keywords: 'zoom size scale interface layout phone panel' },
+  { id: 'appearance', label: 'Appearance', icon: Palette, keywords: 'dark light system zoom size scale interface layout phone panel' },
   { id: 'phone', label: 'Phone', icon: Smartphone, keywords: 'adb device mirror scrcpy usb' },
   { id: 'store', label: 'Theme store', icon: ShoppingBag, keywords: 'region free paid downloads catalog' },
   { id: 'ai', label: 'AI assistant', icon: Bot, keywords: 'ai assistant chat model provider api key openai aiproxy cliproxy nvidia nim openrouter gemini groq ollama pollinations llm' },
@@ -97,11 +99,22 @@ function General() {
 }
 
 function Appearance() {
+  const appearance = useAppearance((state) => state.appearance);
   const zoom = useZoom((s) => s.zoom);
   const layout = useStore((s) => s.layout);
   return (
     <>
       <Group title="Interface">
+        <Row title="Color theme" description="Applies to the editor. Phone preview appearance has its own controls.">
+          <select className="select" aria-label="Color theme" value={appearance} onChange={(event) => {
+            const value = event.currentTarget.value;
+            if (value === 'dark' || value === 'light' || value === 'system') setAppearance(value);
+          }}>
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+            <option value="system">System</option>
+          </select>
+        </Row>
         <Row title="Interface zoom" description="Scale everything in the window. Ctrl+mouse wheel, Ctrl+= and Ctrl+- also work; Ctrl+0 resets.">
           <div className="zoom-control">
             <button className="tb-icon" aria-label="Zoom out" disabled={zoom <= MIN_ZOOM} onClick={zoomOut}>
@@ -118,8 +131,11 @@ function Appearance() {
         </Row>
       </Group>
       <Group title="Layout">
-        <Row title="Phone preview panel" description="Show the phone on the right in every section. It hides by itself in narrow windows.">
+        <Row title="Phone preview panel" description="Show the phone beside editing workspaces when there is room. The dedicated Preview workspace uses the full canvas.">
           <Switch label="Phone preview panel" checked={layout.phone} onChange={(v) => updateLayout({ phone: v })} />
+        </Row>
+        <Row title="Phone panel on startup" description="Keep the phone panel open when no project is loaded.">
+          <Switch label="Phone panel on startup" checked={layout.welcomePhone} onChange={(v) => updateLayout({ welcomePhone: v })} />
         </Row>
         <Row title="Bottom panel" description="Problems, output log, ADB log and edit history under the editor.">
           <Switch label="Bottom panel" checked={layout.dock} onChange={(v) => updateLayout({ dock: v })} />
@@ -169,7 +185,7 @@ function Phone() {
         </Row>
       </Group>
       <Group title="Screen mirroring">
-        <Row title="scrcpy" description={mirror?.available ? `Bundled scrcpy ${mirror.version ?? ''}. Opens an interactive window of the phone screen at up to 60 fps, without audio, keeping the phone awake.` : 'The bundled scrcpy was not found. Reinstall Mi Theme Studio.'}>
+        <Row title="scrcpy" description={mirror?.available ? `Bundled scrcpy ${mirror.version ?? ''}. Opens an interactive window of the phone screen at up to 60 fps, without audio, keeping the phone awake.` : 'The bundled scrcpy was not found. Reinstall HyperOS Theme Studio.'}>
           <span className={`badge ${mirror?.available ? 'badge-ok' : 'badge-warn'}`}>{mirror?.available ? 'Ready' : 'Missing'}</span>
         </Row>
       </Group>
@@ -477,7 +493,9 @@ function UpdatesRow() {
   const { status, version, error, checkedAt, progress } = useUpdater();
   const when = checkedAt ? new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null;
   const text =
-    status === 'checking'
+    status === 'disabled'
+      ? 'In-app updates are disabled in this development build.'
+      : status === 'checking'
       ? 'Checking…'
       : status === 'available'
         ? `Version ${version} is available.`
@@ -497,8 +515,8 @@ function UpdatesRow() {
           Update and restart
         </button>
       ) : (
-        <button className="btn btn-sm" disabled={status === 'checking' || status === 'downloading' || status === 'installing'} onClick={() => void checkForUpdate(true)}>
-          Check for updates
+        <button className="btn btn-sm" disabled={status === 'disabled' || status === 'checking' || status === 'downloading' || status === 'installing'} onClick={() => void checkForUpdate(true)}>
+          {status === 'disabled' ? 'Disabled' : 'Check for updates'}
         </button>
       )}
     </Row>
@@ -550,7 +568,7 @@ function Changelog() {
   useEffect(refresh, []);
 
   return (
-    <Group title="Changelog">
+    <Group title="Upstream changelog (Mi Theme Studio)">
       <div className="set-card changelog-card" aria-live="polite">
         {loading && <div className="changelog-state">Loading recent changes…</div>}
         {error && (
@@ -591,21 +609,27 @@ function About() {
   return (
     <>
       <div className="about-card">
-        <span className="tb-mark about-mark">mi</span>
+        <BrandMark size={48} className="about-mark" />
         <div>
-          <div className="about-name">Mi Theme Studio</div>
-          <div className="muted">Version {info?.version ?? '—'}</div>
+          <div className="about-name">HyperOS Theme Studio</div>
+          <div className="muted">Version {info?.version ?? '—'} · Maintained by Rafiester</div>
+          <p className="about-lead">An independent theme editing toolkit for Xiaomi HyperOS and compatible theme packages.</p>
         </div>
       </div>
       <Group title="Version">
         <UpdatesRow />
       </Group>
-      <Changelog />
-      <Group title="About">
-        <Row title="Independent tool" description="Not affiliated with or endorsed by Xiaomi. Contains no Xiaomi application code or assets; store data is loaded from the public Theme Manager service on request." />
-        <Row title="License" description="MIT License." />
-        <Row title="Bundled software" description={`scrcpy ${mirror?.version ?? ''} by Genymobile (Apache-2.0) with adb (Apache-2.0), FFmpeg and libusb (LGPL-2.1+), SDL2 (zlib). Notices are in the scrcpy folder next to the app.`} />
+      <Group title="Identity & attribution">
+        <Row title="Independent fork" description="Developed and maintained by Rafiester. Not affiliated with or endorsed by Xiaomi; contains no Xiaomi application code or proprietary theme assets." />
+        <Row title="Upstream project" description="Based on Mi Theme Studio by JMJAJ (Required Notice: Copyright (c) 2026 JMJAJ).">
+          <button type="button" className="btn btn-sm" onClick={() => void openUrl('https://github.com/JMJAJ/mi-theme-studio')}>
+            <ExternalLink /> JMJAJ/mi-theme-studio
+          </button>
+        </Row>
+        <Row title="License" description="PolyForm Noncommercial License 1.0.0. Required Notice: Copyright (c) 2026 JMJAJ (https://github.com/JMJAJ/mi-theme-studio)." />
+        <Row title="Third-party notices" description={`Bundled scrcpy ${mirror?.version ?? ''} by Genymobile (Apache-2.0) with adb (Apache-2.0), FFmpeg and libusb (LGPL-2.1+), SDL2 (zlib), plus React, Tauri, CodeMirror, and Lucide. Notices are in LICENSE and the scrcpy folder next to the app.`} />
       </Group>
+      <Changelog />
     </>
   );
 }
@@ -670,7 +694,7 @@ export function SettingsPanel({ initial = 'general' }: { initial?: SettingsSecti
           {!visible.length && <span className="faint set-nav-empty">No matching settings</span>}
           <span className="grow" />
           <div className="set-nav-foot">
-            <MonitorSmartphone /> Mi Theme Studio
+            <BrandMark size={16} /> HyperOS Theme Studio
           </div>
         </nav>
         <div className="set-main">

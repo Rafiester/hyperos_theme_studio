@@ -486,9 +486,8 @@ export function Explorer() {
             Reference{reference ? ' •' : ''}
           </button>
         </div>
-        <span className="grow" />
         {project && sideTab === 'files' && (
-          <>
+          <div className="panel-actions" role="group" aria-label="File actions">
             <button
               className="btn btn-ghost btn-icon btn-sm"
               title={selection.length ? `Export ${selection.length} selected file or folder${selection.length === 1 ? '' : 's'}` : 'Export entire package'}
@@ -506,7 +505,7 @@ export function Explorer() {
             <button className="btn btn-ghost btn-icon btn-sm" title="Collapse all" aria-label="Collapse all" onClick={() => setState({ expanded: new Set() })}>
               <ChevronRight style={{ transform: 'rotate(-90deg)' }} />
             </button>
-          </>
+          </div>
         )}
       </div>
       {!project ? (

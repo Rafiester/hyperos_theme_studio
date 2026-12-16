@@ -84,7 +84,7 @@ function BuildLog() {
   );
 }
 
-function HistoryPanel() {
+export function HistoryPanel() {
   const history = useStore((s) => s.project?.history) ?? EMPTY_HISTORY;
   const ref = useAutoScroll(history.length);
   if (!history.length) return <div className="dock-body"><div className="tree-empty">No edits yet. Every change appears here and can be undone.</div></div>;

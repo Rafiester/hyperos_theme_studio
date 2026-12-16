@@ -96,6 +96,8 @@ export interface Attribution {
 }
 
 export interface ProjectSnapshot {
+  format?: 'mtz' | 'zip' | 'bak';
+  bak?: BackupSnapshot;
   slot: Slot;
   name: string;
   title: string;
@@ -113,6 +115,197 @@ export interface ProjectSnapshot {
   importReport: ImportReport | null;
   attributions: Attribution[];
   components: ComponentDef[];
+}
+
+export type BackupContentKind = 'zip' | 'jpeg' | 'png' | 'empty' | 'unknown' | 'missing';
+export type BackupExportMode = 'original' | 'reconstruct';
+export type BackupCompanionStatus = 'available' | 'missing' | 'unavailable';
+export type BackupDescriptorSchema = 'os303030Exact' | 'legacyZeroBakFileSize' | 'unsupported';
+export type BackupRightsBindingKind = 'licenseFree' | 'signedRightsBound' | 'unboundLocally';
+
+export interface BackupRightsBindingInfo {
+  kind: BackupRightsBindingKind;
+  licenseFreeCode: boolean;
+  scannedRightsFiles: number;
+  matchingRightsFiles: number;
+  hasEncryptedKey: boolean;
+  blocksModifiedApplyOnStockRom: boolean;
+  summary: string;
+}
+
+export interface BackupDescriptorInfo {
+  bytes: number;
+  miuiVersion: string | null;
+  packageName: string | null;
+  bakFile: string | null;
+  pkgSize: number | null;
+  bakFileSize: number | null;
+  completedSize: number | null;
+  transingTotalSize: number | null;
+  expectedArchivePayloadBytes: number | null;
+  hasArchiveChecksum: boolean;
+  schema: BackupDescriptorSchema;
+  sizeAdjustmentSupported: boolean;
+}
+
+export interface BackupModifiedExportCandidate {
+  themeLocalId: string;
+  resourceCode: string;
+  localId: string;
+  archivePath: string;
+  entryPath: string | null;
+  displayPath: string;
+  bytes: number;
+  compatible: boolean;
+  issues: string[];
+  rightsBinding: BackupRightsBindingInfo | null;
+}
+
+export interface BackupModifiedExportPreflight {
+  featureEnabled: boolean;
+  canExecute: boolean;
+  gateReason: string;
+  scope: string;
+  totalDraftChanges: number;
+  eligible: boolean;
+  blockers: string[];
+  changes: BackupModifiedExportCandidate[];
+  companion: BackupDescriptorInfo | null;
+  companionStatus: BackupCompanionStatus;
+}
+
+export interface BackupModifiedExportManifest {
+  scope: string;
+  themeLocalId: string;
+  resourceCode: string;
+  localId: string;
+  archivePath: string;
+  metadataPath: string;
+  resourcePath: string;
+  sourceSha256: string;
+  outputSha256: string;
+  sourceBytes: number;
+  outputBytes: number;
+  changedTarEntries: [string, string];
+  totalTarRecords: number;
+  unchangedTarRecords: number;
+  unchangedEntriesVerified: boolean;
+  rootMetadataPreserved: boolean;
+  rightsRecordsVerified: number;
+  rightsRecordsPreserved: boolean;
+  sourceIntegrityVerified: boolean;
+  companion: BackupDescriptorInfo | null;
+  adjustedCompanionWritten: boolean;
+  warnings: string[];
+  validation: string;
+}
+
+export interface BackupModifiedExportResult {
+  backupFilename: string;
+  bytes: number;
+  durationMs: number;
+  manifest: BackupModifiedExportManifest;
+}
+
+export interface BackupExportResult {
+  mode: BackupExportMode;
+  bytes: number;
+  tarRecords: number;
+  companionBytes: number | null;
+  companionStatus: BackupCompanionStatus;
+  durationMs: number;
+  byteIdentical: boolean;
+}
+
+export interface BackupProgress {
+  opId: string;
+  phase: 'write' | 'sourceHash' | 'verify' | 'components';
+  completed: number;
+  total: number;
+}
+
+export interface BackupIntegrityResult {
+  integrity: { verified: number; mismatched: number; unavailable: number };
+  modules: BackupSnapshot['modules'];
+}
+
+export type BackupDraftAction = 'undo' | 'redo' | 'reset' | 'resetComponent' | 'resetTheme' | 'discard';
+
+export interface BackupAssetInfo extends FileInfo {
+  original: FileInfo;
+  identity: { theme: string; code: string; localId: string; archive: string; entry: string | null } | null;
+  owners: number;
+  editKind: 'image' | 'xml' | null;
+}
+
+export type BackupTransform =
+  | { kind: 'resize'; width: number; height: number }
+  | { kind: 'crop'; x: number; y: number; width: number; height: number; targetWidth: number; targetHeight: number }
+  | { kind: 'recolor'; red: number; green: number; blue: number }
+  | { kind: 'opacity'; percent: number };
+
+export type BackupPlanInput = { kind: 'file'; file: string }
+  | { kind: 'theme'; theme: number; path: string; rev: number }
+  | { kind: 'reference'; path: string; rev: number }
+  | { kind: 'transform'; file?: string; operation: BackupTransform };
+
+export interface BackupPlanRequest { path: string; rev: number; input: BackupPlanInput }
+
+export interface BackupPlan {
+  id: number | null;
+  rows: { path: string; identity: BackupAssetInfo['identity']; original: FileInfo | null; proposed: FileInfo | null; error: AppErrorPayload | null }[];
+}
+
+export interface BackupDraftAnchor {
+  session: number;
+  projection: number;
+  generation: number;
+}
+
+export interface BackupDraftView extends BackupDraftAnchor {
+  total: number;
+  canUndo: boolean;
+  canRedo: boolean;
+  themes: Record<string, number>;
+  bytes: number;
+  changes: { identity: NonNullable<BackupAssetInfo['identity']>; path: string; bytes: number }[];
+}
+
+export interface BackupDraftUpdate {
+  base: BackupDraftAnchor;
+  draft: BackupDraftView;
+  files: FileInfo[];
+  byteDelta: number;
+  dirty: boolean;
+}
+
+export type BackupDraftReply = BackupDraftUpdate | ProjectSnapshot;
+
+export interface BackupSnapshot {
+  draft: BackupDraftView;
+  header: { miuiVersion: number; androidVersion: number; package: string; label: string; payloadOffset: number };
+  archiveBytes: number;
+  regularFiles: number;
+  directories: number;
+  themes: { title: string; localId: string }[];
+  activeTheme: number;
+  companionStatus: BackupCompanionStatus;
+  modules: {
+    resourceCode: string;
+    localId: string;
+    kind: BackupContentKind;
+    metadataPath: string | null;
+    contentPath: string | null;
+    sizeMatches: boolean | null;
+    sha1Matches: boolean | null;
+    alias: string;
+    files: string[];
+    owners: number;
+    resources: number;
+  }[];
+  previews: string[];
+  rootMetadata: string;
+  rootContent: BackupContentKind;
 }
 
 export interface MetadataField {

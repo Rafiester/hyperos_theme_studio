@@ -65,7 +65,7 @@ export type DockTab = 'problems' | 'output' | 'adb' | 'build' | 'history';
 export type SideTab = 'files' | 'search' | 'reference';
 
 /** Top-level areas of the app (left rail). */
-export type Section = 'design' | 'files' | 'store' | 'library' | 'phone' | 'check' | 'guide' | 'assistant';
+export type Section = 'design' | 'files' | 'store' | 'library' | 'preview' | 'changes' | 'phone' | 'check' | 'guide' | 'assistant';
 
 /** A text range to select once its file is open in an editor. */
 export interface Reveal {
@@ -79,6 +79,7 @@ export interface Reveal {
 export interface Layout {
   sidebar: boolean;
   inspector: boolean;
+  inspectorEmpty: boolean;
   dock: boolean;
   sidebarWidth: number;
   inspectorWidth: number;
@@ -86,6 +87,7 @@ export interface Layout {
   navHeight: number;
   /** Phone preview panel on the right. */
   phone: boolean;
+  welcomePhone: boolean;
   phoneWidth: number;
   /** AI assistant chat on the right. */
   assistant: boolean;
@@ -96,12 +98,14 @@ const LAYOUT_KEY = 'mts.layout.v2';
 export const DEFAULT_LAYOUT: Layout = {
   sidebar: true,
   inspector: true,
+  inspectorEmpty: false,
   dock: false,
-  sidebarWidth: 320,
-  inspectorWidth: 340,
+  sidebarWidth: 264,
+  inspectorWidth: 296,
   dockHeight: 210,
   navHeight: 300,
   phone: true,
+  welcomePhone: false,
   phoneWidth: 380,
   assistant: false,
   assistantWidth: 400,

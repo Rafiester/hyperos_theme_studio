@@ -41,7 +41,7 @@ fn package_arg<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
     args.into_iter().skip(1).find(|arg| {
         let path = std::path::Path::new(arg);
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-        matches!(ext.as_deref(), Some("mtz") | Some("zip")) && path.is_file()
+        matches!(ext.as_deref(), Some("mtz" | "zip" | "bak")) && path.is_file()
     })
 }
 
@@ -70,9 +70,13 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        // Upstream auto-updater is disabled in Phase 0 baseline builds so unsigned
+        // builds do not ship or query upstream endpoints/keys.
         .plugin(tauri_plugin_process::init())
-        .register_uri_scheme_protocol("themeres", protocol::handle)
+        .register_asynchronous_uri_scheme_protocol("themeres", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(protocol::handle(&app, request)));
+        })
         .setup(|app| {
             let resolver = app.path();
             let paths = AppPaths {
@@ -103,7 +107,26 @@ pub fn run() {
             commands::recent_remove,
             commands::project_new,
             commands::project_open,
+            commands::bak_select_theme,
+            commands::bak_extract_component,
+            commands::bak_export_unmodified,
+            commands::bak_modified_export_preflight,
+            commands::bak_export_modified,
+            commands::bak_verify_components,
+            commands::bak_file_info,
+            commands::bak_replace_image,
+            commands::bak_write_xml,
+            commands::bak_draft_action,
+            commands::bak_export_draft_asset,
+            commands::bak_original_text,
+            commands::bak_tools::bak_mix_catalog,
+            commands::bak_tools::bak_review_plan,
+            commands::bak_tools::bak_apply_plan,
+            commands::bak_tools::bak_cancel_plan,
+            commands::bak_tools::bak_save_draft,
+            commands::bak_tools::bak_open_draft,
             commands::project_snapshot,
+            commands::project_original_files,
             commands::project_close,
             commands::file_text,
             commands::file_write_text,
@@ -219,7 +242,7 @@ pub fn run() {
             designer::designer_product_versions,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Mi Theme Studio")
+        .expect("error while building HyperOS Theme Studio")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 // Close a running scrcpy window with the app.

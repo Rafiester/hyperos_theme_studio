@@ -9,6 +9,9 @@ import { MenuPopup, type MenuAction, type MenuItem } from '../common/Menu';
 import { commandById, isEnabled, runCommand } from '../../state/commands';
 import { setState, updateLayout, useStore } from '../../state/store';
 import { goTo, openPackage } from '../../state/actions';
+import type { ReactNode } from 'react';
+import { BrandMark } from '../common/BrandMark';
+import { PanelToggles } from './WorkspacePanels';
 import { useDeviceSummary } from './deviceSummary';
 
 /**
@@ -38,7 +41,7 @@ function appMenuItems(): MenuItem[] {
     cmd('tools.settings', 'Settings'),
     cmd('help.shortcuts'),
     'separator',
-    cmd('help.about', 'About Mi Theme Studio'),
+    cmd('help.about', 'About HyperOS Theme Studio'),
   ];
   // Drop empty entries and doubled or dangling separators.
   const out: MenuItem[] = [];
@@ -60,7 +63,7 @@ function UpdateButton() {
     <button
       className="btn tb-update"
       disabled={working}
-      title={working ? 'Updating Mi Theme Studio…' : `Mi Theme Studio ${version} is ready to install. Your theme is saved first if you want.${notes ? `\n\n${notes}` : ''}`}
+      title={working ? 'Updating HyperOS Theme Studio…' : `HyperOS Theme Studio ${version} is ready to install. Your theme is saved first if you want.${notes ? `\n\n${notes}` : ''}`}
       onClick={() => void installUpdate()}
     >
       {working ? <Loader2 className="spin" /> : <ArrowDownCircle />}
@@ -69,11 +72,11 @@ function UpdateButton() {
   );
 }
 
-export function TitleBar() {
+export function TitleBar({ panels = false, inspectorContext = true, backup }: { panels?: boolean; inspectorContext?: boolean; backup?: { actions: ReactNode; menu: MenuItem[] } }) {
   const project = useStore((s) => s.project);
   const hasDrafts = useStore((s) => Object.keys(s.drafts).length > 0);
   const busy = useStore((s) => s.busy);
-  const phoneOpen = useStore((s) => s.layout.phone);
+  const phoneOpen = useStore((s) => s.project ? s.layout.phone : s.layout.welcomePhone);
   const assistantOpen = useStore((s) => s.layout.assistant || s.section === 'assistant');
   const device = useDeviceSummary();
   const [menu, setMenu] = useState(false);
@@ -82,24 +85,24 @@ export function TitleBar() {
   const dirty = !!project?.dirty || hasDrafts;
 
   return (
-    <header className="titlebar">
+    <header className="titlebar" aria-label="Application toolbar">
       <button ref={menuButton} className="tb-icon" aria-label="Menu" aria-haspopup="menu" aria-expanded={menu} title="Menu" onClick={() => setMenu((v) => !v)}>
         <Menu />
       </button>
-      {menu && rect && <MenuPopup items={appMenuItems()} x={rect.left} y={rect.bottom + 4} anchor={menuButton.current} label="Menu" onClose={() => setMenu(false)} />}
+      {menu && rect && <MenuPopup items={backup?.menu ?? appMenuItems()} x={rect.left} y={rect.bottom + 4} anchor={menuButton.current} label="Menu" onClose={() => setMenu(false)} />}
 
-      <button className="tb-theme" onClick={() => project && goTo('design')} disabled={!project} title={project?.sourcePath ?? undefined}>
-        <span className="tb-mark">mi</span>
+      <button className="tb-theme" onClick={() => project && goTo('design')} disabled={!project || !!backup} title={project?.sourcePath ?? 'HyperOS Theme Studio'}>
+        <BrandMark size={22} className="tb-mark" />
         {project ? (
           <>
             <span className="tb-name ellipsis">{project.title}</span>
-            <span className={`tb-state ${dirty ? 'is-dirty' : ''}`}>{dirty ? 'Unsaved' : project.sourcePath ? 'Saved' : 'Not saved yet'}</span>
+            <span className={`tb-state ${!backup && dirty ? 'is-dirty' : ''}`}>{backup ? 'BAK' : dirty ? 'Unsaved' : project.sourcePath ? 'Saved' : 'Not saved yet'}</span>
           </>
         ) : (
-          <span className="tb-name muted">Mi Theme Studio</span>
+          <span className="tb-name">HyperOS Theme Studio</span>
         )}
       </button>
-      {project && (
+      {project && !backup && (
         <div className="tb-group">
           <button className="tb-icon" title={project.undoLabel ? `Undo ${project.undoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)'} aria-label="Undo" disabled={!project.canUndo} onClick={() => runCommand('edit.undo')}>
             <Undo2 />
@@ -110,13 +113,14 @@ export function TitleBar() {
         </div>
       )}
 
-      <button className="tb-search" onClick={() => setState({ palette: 'commands' })} title="Search commands and files">
+      {panels && <PanelToggles inspectorContext={inspectorContext} />}
+      {backup ? <span className="grow" /> : <button className="tb-search" aria-label="Search commands and files" onClick={() => setState({ palette: 'commands' })} title="Search commands and files">
         <Search />
         <span className="grow">{busy ?? 'Search commands, files and parts…'}</span>
         <kbd>Ctrl+K</kbd>
-      </button>
+      </button>}
 
-      <div className="tb-actions">
+      {backup ? <div className="tb-actions">{backup.actions}</div> : <div className="tb-actions">
         <UpdateButton />
         {device.ready && <TryOnButton className="btn" permanentToggle={false} />}
         <button className={`tb-phone tone-${device.tone}`} onClick={() => goTo('phone')} title={device.title}>
@@ -127,7 +131,7 @@ export function TitleBar() {
         <button className={`tb-icon ${assistantOpen ? 'is-on' : ''}`} aria-pressed={assistantOpen} title={assistantOpen ? 'Hide AI assistant (Ctrl+Shift+A)' : 'AI assistant (Ctrl+Shift+A)'} aria-label="Toggle AI assistant" onClick={() => runCommand('view.assistant')}>
           <Bot />
         </button>
-        <button className={`tb-icon ${phoneOpen ? 'is-on' : ''}`} aria-pressed={phoneOpen} title={phoneOpen ? 'Hide phone preview' : 'Show phone preview'} aria-label="Toggle phone preview" onClick={() => updateLayout({ phone: !phoneOpen })}>
+        <button className={`tb-icon ${phoneOpen ? 'is-on' : ''}`} aria-pressed={phoneOpen} title={phoneOpen ? 'Hide phone preview' : 'Show phone preview'} aria-label="Toggle phone preview" onClick={() => updateLayout(project ? { phone: !phoneOpen } : { welcomePhone: !phoneOpen })}>
           <PanelRight />
         </button>
         {project && (
@@ -140,7 +144,7 @@ export function TitleBar() {
             </button>
           </>
         )}
-      </div>
+      </div>}
     </header>
   );
 }

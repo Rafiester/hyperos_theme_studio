@@ -351,7 +351,7 @@ async function systemPrompt(): Promise<string> {
   const permissionMode = get().permissionMode;
   const permission = PERMISSION_INFO[permissionMode];
   return [
-    'You are the assistant inside Mi Theme Studio, a desktop app for making MIUI/HyperOS theme packages (.mtz).',
+    'You are the assistant inside HyperOS Theme Studio, a desktop app for working with Xiaomi HyperOS theme backups (.bak) and theme packages (.mtz).',
     'You help the person design, explain, fix and build their theme. You can read and change the open theme with your tools and transform supported local raster images on this PC.',
     '',
     THEME_KNOWLEDGE,

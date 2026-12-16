@@ -14,8 +14,12 @@ pub mod snapshot;
 
 use crate::error::{AppError, AppResult};
 use crate::package::archive::{self, ImportReport, Limits, WriteEntry};
+use crate::package::bak::{Backup, ContentKind, ModuleView, ThemeFiles};
+pub(crate) mod bak_draft;
+use crate::package::bak::writer::Companion;
 use crate::package::blob::{Blob, BlobRef, Compression};
 use crate::package::convert;
+use crate::package::format::{self, PackageFormat};
 use crate::package::metadata;
 use crate::package::paths::{
     self, join_nested, split_nested, validate_name, validate_project_path, NESTED_SEP,
@@ -47,6 +51,8 @@ pub struct Attribution {
 }
 
 pub struct Project {
+    pub format: PackageFormat,
+    pub backup: Option<BackupProject>,
     pub name: String,
     pub source_path: Option<PathBuf>,
     pub files: BTreeMap<String, BlobRef>,
@@ -58,6 +64,17 @@ pub struct Project {
     pub history: History,
     pub import_report: Option<ImportReport>,
     pub attributions: Vec<Attribution>,
+}
+
+pub struct BackupProject {
+    pub source: Arc<Backup>,
+    pub companion: Companion,
+    pub theme: usize,
+    pub modules: Vec<ModuleView>,
+    pub previews: Vec<String>,
+    pub root_metadata: String,
+    pub root_content: ContentKind,
+    pub(crate) draft: bak_draft::Draft,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -198,6 +215,8 @@ impl Project {
             format!("{}.mtz", safe_title.trim())
         };
         Project {
+            format: PackageFormat::Mtz,
+            backup: None,
             name,
             source_path: None,
             outer_order: vec![metadata::DESCRIPTION_PATH.to_string()],
@@ -216,6 +235,10 @@ impl Project {
         source_path: Option<PathBuf>,
         limits: Limits,
     ) -> AppResult<Project> {
+        let format = format::detect(data, name)?;
+        if format == PackageFormat::Bak {
+            return Self::from_backup(Backup::parse(data, limits)?, name, source_path);
+        }
         let package = archive::read_package(data, name, limits)?;
         let mut files = BTreeMap::new();
         let mut containers = BTreeMap::new();
@@ -244,6 +267,8 @@ impl Project {
             return Err(AppError::invalid("The archive does not contain any files."));
         }
         Ok(Project {
+            format,
+            backup: None,
             name: name.to_string(),
             source_path,
             files,
@@ -256,11 +281,62 @@ impl Project {
         })
     }
 
+    pub fn open_backup(path: PathBuf, name: &str) -> AppResult<Self> {
+        let source = Backup::open(&path)?;
+        let companion = Companion::adjacent(&path);
+        let mut project = Self::from_backup(source, name, Some(path))?;
+        if let Some(backup) = project.backup.as_mut() { backup.companion = companion; }
+        Ok(project)
+    }
+
+    fn from_backup(source: Backup, name: &str, source_path: Option<PathBuf>) -> AppResult<Self> {
+        let view = source.theme_files(0)?;
+        let mut project = Self::new_empty("");
+        project.name = name.to_owned();
+        project.source_path = source_path;
+        project.format = PackageFormat::Bak;
+        project.install_backup_theme(Arc::new(source), 0, view);
+        Ok(project)
+    }
+
+    pub(crate) fn install_backup_theme(&mut self, source: Arc<Backup>, theme: usize, view: ThemeFiles) {
+        let (companion, mut draft) = self.backup.take().map(|backup| (backup.companion, backup.draft)).unwrap_or_default();
+        draft.plan = None;
+        draft.projection += 1;
+        self.baseline = view.files.iter().map(|(path, blob)| (path.clone(), blob.clone())).collect();
+        self.files = view.files;
+        self.outer_order.clear();
+        self.history = History::new(true);
+        self.backup = Some(BackupProject {
+            source, companion, theme, modules: view.modules, previews: view.previews,
+            root_metadata: view.root_metadata, root_content: view.root_content, draft,
+        });
+        self.project_bak_draft();
+    }
+
+    #[cfg(test)]
+    pub fn select_backup_theme(&mut self, theme: usize) -> AppResult<()> {
+        let source = self.backup.as_ref().ok_or_else(|| AppError::invalid("Open a Xiaomi backup first."))?.source.clone();
+        let view = source.theme_files(theme)?;
+        self.install_backup_theme(source, theme, view);
+        Ok(())
+    }
+
+    pub fn require_editable(&self) -> AppResult<()> {
+        if self.format == PackageFormat::Bak {
+            return Err(AppError::new("read_only", "Xiaomi backup projects are read-only."));
+        }
+        Ok(())
+    }
+
     pub fn is_dirty(&self) -> bool {
-        self.history.is_dirty()
+        self.backup.as_ref().map_or_else(|| self.history.is_dirty(), |backup| backup.draft.unsaved())
     }
 
     pub fn title(&self) -> String {
+        if let Some(backup) = &self.backup {
+            return backup.source.title(backup.theme).to_owned();
+        }
         let xml = self.text(metadata::DESCRIPTION_PATH);
         if let Some(localized) = xml.as_deref().and_then(|x| metadata::localized_value(x, "titles", "title", &["en_US", "en"])) {
             return localized;
@@ -316,6 +392,7 @@ impl Project {
         label: &str,
         f: impl FnOnce(&mut Tx) -> AppResult<T>,
     ) -> AppResult<T> {
+        self.require_editable()?;
         let mut tx = Tx {
             project: self,
             files: Vec::new(),
@@ -1032,6 +1109,7 @@ impl Project {
     /// Build the bytes of every top-level entry. Component archives whose
     /// children are unchanged are written byte-for-byte from the original.
     pub fn export_entries(&self) -> AppResult<Vec<ExportEntry>> {
+        self.require_editable()?;
         let mut outer_keys: Vec<String> = Vec::new();
         let mut seen = BTreeSet::new();
         let mut top_level: BTreeSet<String> = self

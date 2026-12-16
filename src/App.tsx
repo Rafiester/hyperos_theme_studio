@@ -11,12 +11,16 @@ import { LibraryView } from './components/views/LibraryView';
 import { GuideView } from './components/views/GuideView';
 import { PhoneView } from './components/views/PhoneView';
 import { BuildView } from './components/views/BuildView';
+import { BakInspector } from './components/views/BakInspector';
 import { AssistantChat, AssistantView } from './components/assistant/Assistant';
+import { WorkspacePanels } from './components/shell/WorkspacePanels';
 import { StatusBar } from './components/shell/StatusBar';
 import { Explorer } from './components/explorer/Explorer';
 import { Workspace } from './components/views/Workspace';
 import { Inspector } from './components/inspector/Inspector';
 import { Dock } from './components/dock/Dock';
+import { MtzChanges } from './components/views/MtzChanges';
+import { PreviewView } from './components/views/PreviewView';
 import { DialogHost, Toasts } from './components/dialogs/Dialogs';
 import { SwapHost, openSwap } from './components/views/SwapPart';
 import { WallpaperCropHost, openWallpaperCrop } from './components/views/WallpaperCrop';
@@ -35,7 +39,7 @@ import { installZoom } from './state/zoom';
 import { startUpdateChecks } from './state/updater';
 import { useDeviceSummary } from './components/shell/deviceSummary';
 
-const PACKAGE_RE = /\.(mtz|zip)$/i;
+const PACKAGE_RE = /\.(mtz|zip|bak)$/i;
 
 function useGlobalShortcuts() {
   useEffect(() => {
@@ -97,6 +101,12 @@ function useFileDrop() {
         if (!paths.length) return;
         const state = getState();
         const packages = paths.filter((p) => PACKAGE_RE.test(p));
+        const backup = paths.find((p) => /\.bak$/i.test(p));
+        if (backup || state.project?.bak) {
+          const selected = backup ?? packages[0];
+          if (selected) await A.openPackage(selected);
+          return;
+        }
         if (!state.project) {
           if (packages[0]) await A.openPackage(packages[0]);
           else log('warning', 'Drop a .mtz or .zip package to open it.');
@@ -243,7 +253,7 @@ function useCloseGuard() {
 }
 
 function useBackgroundTasks() {
-  const interval = useStore((s) => (s.settings?.autosaveEnabled ? s.settings.autosaveIntervalSeconds : 0));
+  const interval = useStore((s) => (s.settings?.autosaveEnabled && !s.project?.bak ? s.settings.autosaveIntervalSeconds : 0));
   useEffect(() => {
     if (!interval) return;
     const timer = window.setInterval(() => void A.autosaveTick(), interval * 1000);
@@ -258,7 +268,7 @@ function useBackgroundTasks() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const title = useStore((s) => (s.project ? `${s.project.dirty || Object.keys(s.drafts).length ? '● ' : ''}${s.project.title} — Mi Theme Studio` : 'Mi Theme Studio'));
+  const title = useStore((s) => (s.project ? `${s.project.dirty || Object.keys(s.drafts).length ? '● ' : ''}${s.project.title} — HyperOS Theme Studio` : 'HyperOS Theme Studio'));
   useEffect(() => {
     document.title = title;
     void getCurrentWindow()
@@ -269,35 +279,15 @@ function useBackgroundTasks() {
 
 /** Files: the advanced, file-level editor (explorer, tabs, inspector). */
 function FilesSection() {
-  const layout = useStore((s) => s.layout);
+  const inspectorContext = useStore((s) => s.selection.length > 0);
   return (
-    <div className="files-section">
-      {layout.sidebar && (
-        <>
-          <aside className="sidebar" style={{ width: layout.sidebarWidth }} aria-label="Files">
-            <ErrorBoundary name="Explorer">
-              <Explorer />
-            </ErrorBoundary>
-          </aside>
-          <Splitter orientation="vertical" label="Resize file list" value={layout.sidebarWidth} min={220} max={560} onChange={(sidebarWidth) => updateLayout({ sidebarWidth })} />
-        </>
-      )}
-      <div className="files-main">
-        <ErrorBoundary name="Editor">
-          <Workspace />
-        </ErrorBoundary>
-      </div>
-      {layout.inspector && (
-        <>
-          <Splitter orientation="vertical" label="Resize details" value={layout.inspectorWidth} min={240} max={520} direction={-1} onChange={(inspectorWidth) => updateLayout({ inspectorWidth })} />
-          <div style={{ width: layout.inspectorWidth, display: 'flex', minHeight: 0 }}>
-            <ErrorBoundary name="Details">
-              <Inspector />
-            </ErrorBoundary>
-          </div>
-        </>
-      )}
-    </div>
+    <WorkspacePanels
+      inspectorContext={inspectorContext}
+      explorer={<div className="sidebar files-explorer"><ErrorBoundary name="Explorer"><Explorer /></ErrorBoundary></div>}
+      inspector={<ErrorBoundary name="Details"><Inspector /></ErrorBoundary>}
+    >
+      <ErrorBoundary name="Editor"><Workspace /></ErrorBoundary>
+    </WorkspacePanels>
   );
 }
 
@@ -307,6 +297,10 @@ function SectionView() {
   switch (section) {
     case 'files':
       return project ? <FilesSection /> : <DesignView />;
+    case 'preview':
+      return project ? <PreviewView /> : <DesignView />;
+    case 'changes':
+      return project ? <MtzChanges /> : <DesignView />;
     case 'store':
       return <CatalogView />;
     case 'library':
@@ -325,8 +319,11 @@ function SectionView() {
 }
 
 export function App() {
+  const project = useStore((s) => s.project);
   const layout = useStore((s) => s.layout);
+  const dockTab = useStore((s) => s.dockTab);
   const section = useStore((s) => s.section);
+  const inspectorContext = useStore((s) => s.selection.length > 0);
   const deviceReady = useDeviceSummary().ready;
   const started = useRef(false);
   useGlobalShortcuts();
@@ -349,49 +346,57 @@ export function App() {
 
   return (
     <div className="app">
-      <TitleBar />
-      <div className="main">
-        <Rail />
-        <div className="stage">
-          <main className="center">
-            <ErrorBoundary key={section} name="This section">
-              <SectionView />
-            </ErrorBoundary>
-            {layout.dock && (
-              <>
-                <Splitter orientation="horizontal" label="Resize bottom panel" value={layout.dockHeight} min={90} max={560} direction={-1} onChange={(dockHeight) => updateLayout({ dockHeight })} />
-                <div style={{ height: layout.dockHeight, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-                  <ErrorBoundary name="Bottom panel">
-                    <Dock />
+      {project?.bak ? (
+        <ErrorBoundary key={project.bak.draft.session} name="Backup inspector">
+          <BakInspector project={project} backup={project.bak} />
+        </ErrorBoundary>
+      ) : (
+        <>
+          <TitleBar panels={!!project && section === 'files'} inspectorContext={inspectorContext} />
+          <div className={`main ${section === 'files' && layout.sidebar && layout.inspector && (inspectorContext || layout.inspectorEmpty) ? 'with-workspace-panels' : ''}`}>
+            <Rail />
+            <div className="stage">
+              <main className="center">
+                <ErrorBoundary key={section} name="This section">
+                  <SectionView />
+                </ErrorBoundary>
+                {layout.dock && !(section === 'changes' && dockTab === 'history') && (
+                  <>
+                    <Splitter orientation="horizontal" label="Resize bottom panel" value={layout.dockHeight} min={90} max={560} direction={-1} onChange={(dockHeight) => updateLayout({ dockHeight })} />
+                    <div style={{ height: layout.dockHeight, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                      <ErrorBoundary name="Bottom panel">
+                        <Dock />
+                      </ErrorBoundary>
+                    </div>
+                  </>
+                )}
+              </main>
+            </div>
+            {layout.assistant && section !== 'assistant' && (
+              <div className="assistant-dock">
+                <Splitter orientation="vertical" label="Resize assistant" value={layout.assistantWidth} min={300} max={720} direction={-1} onChange={(assistantWidth) => updateLayout({ assistantWidth })} />
+                <div style={{ width: `clamp(300px, ${layout.assistantWidth}px, 40vw)`, display: 'flex', minHeight: 0 }}>
+                  <ErrorBoundary name="Assistant">
+                    <AssistantChat mode="side" />
                   </ErrorBoundary>
                 </div>
-              </>
+              </div>
             )}
-          </main>
-        </div>
-        {layout.assistant && section !== 'assistant' && (
-          <div className="assistant-dock">
-            <Splitter orientation="vertical" label="Resize assistant" value={layout.assistantWidth} min={300} max={720} direction={-1} onChange={(assistantWidth) => updateLayout({ assistantWidth })} />
-            <div style={{ width: `clamp(300px, ${layout.assistantWidth}px, 40vw)`, display: 'flex', minHeight: 0 }}>
-              <ErrorBoundary name="Assistant">
-                <AssistantChat mode="side" />
-              </ErrorBoundary>
-            </div>
+            {(project ? layout.phone : layout.welcomePhone) && section !== 'preview' && section !== 'changes' && !(section === 'phone' && !deviceReady) && (
+              <div className="phone-dock">
+                <Splitter orientation="vertical" label="Resize phone preview" value={layout.phoneWidth} min={280} max={620} direction={-1} onChange={(phoneWidth) => updateLayout({ phoneWidth })} />
+                {/* Scales with the window: never more than about a third of it. */}
+                <div style={{ width: `clamp(280px, ${layout.phoneWidth}px, 30vw)`, display: 'flex', minHeight: 0 }}>
+                  <ErrorBoundary name="Phone preview">
+                    <PhonePanel />
+                  </ErrorBoundary>
+                </div>
+              </div>
+            )}
           </div>
-        )}
-        {layout.phone && !(section === 'phone' && !deviceReady) && (
-          <div className="phone-dock">
-            <Splitter orientation="vertical" label="Resize phone preview" value={layout.phoneWidth} min={280} max={620} direction={-1} onChange={(phoneWidth) => updateLayout({ phoneWidth })} />
-            {/* Scales with the window: never more than about a third of it. */}
-            <div style={{ width: `clamp(280px, ${layout.phoneWidth}px, 30vw)`, display: 'flex', minHeight: 0 }}>
-              <ErrorBoundary name="Phone preview">
-                <PhonePanel />
-              </ErrorBoundary>
-            </div>
-          </div>
-        )}
-      </div>
-      <StatusBar />
+          <StatusBar />
+        </>
+      )}
       <ErrorBoundary name="Dialog">
         <DialogHost />
         <SwapHost />

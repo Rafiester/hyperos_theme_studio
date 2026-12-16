@@ -5,7 +5,8 @@ import { listen } from '@tauri-apps/api/event';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { api, errorCode, errorMessage, newOpId, resourceUrl } from '../lib/api';
 import { fileName, joinPath, parentOf, splitNested, validateName } from '../lib/paths';
-import type { AdbLogEntry, ConflictPolicy, DownloadedTheme, MediaTarget, ExportProgress, ProjectSnapshot, SaveResult, Slot, ThemeManagerSupport } from '../lib/types';
+import type { AdbLogEntry, BackupDraftAction, BackupDraftReply, ConflictPolicy, DownloadedTheme, FileInfo, MediaTarget, ExportProgress, ProjectSnapshot, SaveResult, Slot, ThemeManagerSupport } from '../lib/types';
+import { draftAnchor, mergeBackupDraft, sameDraftProjection } from '../lib/backupDraftUpdate';
 import { formatBytes, plural } from '../lib/format';
 import { useMirrorStream } from './mirrorStream';
 import {
@@ -29,6 +30,7 @@ const PACKAGE_FILTERS = [
   { name: 'Theme packages', extensions: ['mtz', 'zip'] },
   { name: 'All files', extensions: ['*'] },
 ];
+const OPEN_PACKAGE_FILTERS = [{ name: 'Theme packages, backups and drafts', extensions: ['mtz', 'zip', 'bak', 'mtsdraft'] }, ...PACKAGE_FILTERS];
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -63,8 +65,37 @@ export function applySnapshot(snapshot: ProjectSnapshot | null) {
       selectionAnchor: selection.includes(s.selectionAnchor ?? '') ? s.selectionAnchor : (selection[0] ?? null),
     };
   });
-  if (snapshot) scheduleValidation();
+  if (snapshot && !snapshot.bak) scheduleValidation();
   else setState({ validation: null });
+}
+
+function acceptBackupSnapshot(snapshot: ProjectSnapshot | null) {
+  const incoming = draftAnchor(snapshot);
+  const current = draftAnchor(getState().project);
+  if (incoming && current && sameDraftProjection(incoming, current) && incoming.generation >= current.generation) applySnapshot(snapshot);
+}
+
+async function applyBackupDraftReply(reply: BackupDraftReply) {
+  if (!('base' in reply)) {
+    acceptBackupSnapshot(reply);
+    return;
+  }
+  const state = getState();
+  const project = mergeBackupDraft(state.project, reply);
+  if (project) {
+    const fileIndex = reply.files.length ? new Map(state.fileIndex) : state.fileIndex;
+    for (const file of reply.files) fileIndex.set(file.path, file);
+    setState({ project, fileIndex });
+  } else {
+    const current = draftAnchor(state.project);
+    if (current && sameDraftProjection(current, reply.base) && current.generation < reply.draft.generation) {
+      acceptBackupSnapshot(await api.projectSnapshot());
+    }
+  }
+}
+
+export async function applyBackupPlan(id: number) {
+  await applyBackupDraftReply(await api.bakApplyPlan(id, draftAnchor(getState().project)));
 }
 
 function applyReference(snapshot: ProjectSnapshot | null) {
@@ -94,7 +125,7 @@ export async function init() {
   try {
     const info = await api.appInfo();
     setState({ appInfo: info, settings: info.settings, recoveryOffer: info.recovery });
-    log('info', `Mi Theme Studio ${info.version} started`);
+    log('info', `HyperOS Theme Studio ${info.version} started`);
   } catch (error) {
     log('error', `Could not load app settings: ${errorMessage(error)}`);
   }
@@ -143,6 +174,11 @@ export function goTo(section: Section, part: string | null = null) {
   setState({ section, part });
 }
 
+export function openPreviewWorkspace() {
+  goTo('files');
+  openTab({ id: 'preview', kind: 'preview', title: 'Preview' });
+}
+
 /** Views that used to be tabs now map onto app sections. */
 export function openSingleton(kind: TabKind) {
   switch (kind) {
@@ -157,7 +193,7 @@ export function openSingleton(kind: TabKind) {
     case 'build':
       return goTo('check');
     case 'preview':
-      return updateLayout({ phone: true });
+      return updateLayout(getState().project ? { phone: true } : { welcomePhone: true });
     default:
       setState({ section: 'files' });
       openTab({ id: kind, kind, title: SINGLETON_TITLES[kind] ?? kind });
@@ -176,6 +212,20 @@ export function revealInFile(path: string, line: number, column: number, length:
 }
 
 export function openFile(path: string, slot: Slot = 'main') {
+  const state = getState();
+  if (state.project?.bak && slot === 'main') {
+    const previous = state.selection[0];
+    if (previous !== path && previous && state.drafts[previous]) {
+      void confirmDialog({ title: 'Discard unapplied XML?', message: 'Apply the XML to keep it in the backup draft before opening another resource.', confirmLabel: 'Discard unapplied edits', danger: true }).then((ok) => {
+        if (!ok || getState().project !== state.project || getState().selection[0] !== previous) return;
+        discardDraft(previous);
+        setState({ selection: [path], selectionAnchor: path });
+      });
+      return;
+    }
+    setState({ selection: [path], selectionAnchor: path });
+    return;
+  }
   setState({ section: 'files' });
   openTab({ id: `file:${slot}:${path}`, kind: 'file', path, slot, title: fileName(path) });
   if (slot === 'main') setState({ selection: [path], selectionAnchor: path });
@@ -268,6 +318,13 @@ function pathMapping(before: string[], after: string[]): Map<string, string> {
 export async function ensureCanDiscard(action: string): Promise<boolean> {
   const state = getState();
   if (!state.project || !hasUnsavedWork(state)) return true;
+  if (state.project.bak) {
+    const choice = await choiceDialog({ title: 'Unsaved backup draft', message: `Save your draft before you ${action}?`, choices: [
+      { id: 'save', label: 'Save draft', primary: true }, { id: 'discard', label: 'Discard unsaved changes', danger: true }, { id: 'cancel', label: 'Cancel' },
+    ] });
+    if (choice === 'save') return saveBackupDraft();
+    return choice === 'discard';
+  }
   const choice = await choiceDialog({
     title: 'Unsaved changes',
     message: `“${state.project.title}” has unsaved changes. Save before you ${action}?`,
@@ -321,11 +378,14 @@ export async function newProject() {
   else toast('success', `Created “${snapshot.title}”. Save it to choose a file location.`);
 }
 
-export async function openPackage(path?: string) {
+export async function openPackage(path?: string, format?: 'bak' | 'mtz') {
   if (!(await ensureCanDiscard('open another package'))) return;
+  const filters = format === 'bak' ? [{ name: 'Xiaomi backup', extensions: ['bak'] }]
+    : format === 'mtz' ? [{ name: 'Theme packages', extensions: ['mtz', 'zip'] }] : OPEN_PACKAGE_FILTERS;
   const chosen =
-    path ?? ((await openDialog({ title: 'Open theme package', multiple: false, directory: false, filters: PACKAGE_FILTERS })) as string | null);
+    path ?? ((await openDialog({ title: 'Open theme package or backup', multiple: false, directory: false, filters })) as string | null);
   if (!chosen) return;
+  if (/\.mtsdraft$/i.test(chosen)) { await openBackupDraftFile(chosen); return; }
   const snapshot = await guard('Open package', () => api.projectOpen(chosen), `Opening ${fileName(chosen.replace(/\\/g, '/'))}…`);
   if (!snapshot) return;
   resetWorkspace(snapshot);
@@ -337,6 +397,152 @@ export async function openPackage(path?: string) {
   for (const warning of report?.warnings ?? []) log('warning', warning);
   for (const skipped of report?.skipped ?? []) log('warning', `Skipped ${skipped.path}: ${skipped.reason}`);
   refreshSettings();
+}
+
+async function openBackupDraftFile(path: string) {
+  const original = await openDialog({ title: 'Locate the original BAK for this draft', filters: [{ name: 'Xiaomi backup', extensions: ['bak'] }], multiple: false });
+  if (typeof original !== 'string') return;
+  const opened = await guard('Open draft', () => api.bakOpenDraft(path, original), 'Verifying original backup and draft…');
+  if (opened) { resetWorkspace(opened); toast('success', 'Draft opened'); }
+}
+
+export async function openBackupDraft() {
+  if (!(await ensureCanDiscard('open another draft'))) return;
+  const path = await openDialog({ title: 'Open draft project', filters: [{ name: 'Theme Studio draft', extensions: ['mtsdraft'] }], multiple: false });
+  if (typeof path === 'string') await openBackupDraftFile(path);
+}
+
+export async function saveBackupDraft(): Promise<boolean> {
+  const project = getState().project;
+  if (!project?.bak) return false;
+  const path = await saveDialog({ title: 'Save draft project', defaultPath: `${project.name.replace(/\.bak$/i, '')}.mtsdraft`, filters: [{ name: 'Theme Studio draft', extensions: ['mtsdraft'] }] });
+  if (!path || !(await applyAllDrafts())) return false;
+  const result = await guard('Save draft', () => api.bakSaveDraft(/\.mtsdraft$/i.test(path) ? path : `${path}.mtsdraft`), 'Hashing original backup and writing draft…');
+  if (result) { acceptBackupSnapshot(result); toast('success', 'Draft project saved'); }
+  return !!result;
+}
+
+export async function selectBackupTheme(theme: number) {
+  if (Object.keys(getState().drafts).length && !(await confirmDialog({
+    title: 'Switch themes?', message: 'Unapplied XML edits will be discarded. Applied draft changes stay with their theme.', confirmLabel: 'Switch theme',
+  }))) return;
+  const snapshot = await guard('Select backup theme', () => api.bakSelectTheme(theme), 'Opening backup theme…');
+  if (snapshot) resetWorkspace(snapshot);
+}
+
+export async function replaceBackupImage(file: FileInfo) {
+  const replacement = await openDialog({ title: 'Choose a replacement image', filters: [{ name: 'PNG or JPEG', extensions: ['png', 'jpg', 'jpeg'] }], multiple: false });
+  if (typeof replacement !== 'string') return;
+  await guard('Replace draft asset', async () =>
+    applyBackupDraftReply(await api.bakReplaceImage(file.path, file.rev, replacement, draftAnchor(getState().project))), 'Validating replacement…');
+}
+
+export async function changeBackupDraft(action: BackupDraftAction, file?: FileInfo) {
+  const project = getState().project;
+  if (!project?.bak) return;
+  const hasUnapplied = Object.keys(getState().drafts).length > 0;
+  if (action === 'discard' || action === 'resetTheme' || action === 'resetComponent' || action === 'reset' || hasUnapplied) {
+    const prompts: Partial<Record<BackupDraftAction, { title: string; message: string; confirmLabel: string; danger: boolean }>> = {
+      discard: {
+        title: 'Discard backup draft?',
+        message: 'Every pending draft change and undo history entry across all themes will be cleared. The original backup file stays untouched.',
+        confirmLabel: 'Discard draft',
+        danger: true,
+      },
+      resetTheme: {
+        title: 'Reset theme draft?',
+        message: `All pending draft changes in ${project.title} will revert to their original backup assets (undoable via Undo).`,
+        confirmLabel: 'Reset theme',
+        danger: true,
+      },
+      resetComponent: {
+        title: 'Reset component draft?',
+        message: `Pending draft changes in this component${file ? ` (${fileName(file.path)})` : ''} will revert to the original backup.`,
+        confirmLabel: 'Reset component',
+        danger: true,
+      },
+      reset: {
+        title: 'Reset resource to original?',
+        message: `${file ? fileName(file.path) : 'This resource'} will revert to its original protected backup bytes.`,
+        confirmLabel: 'Reset resource',
+        danger: true,
+      },
+    };
+    const spec = prompts[action];
+    if (spec) {
+      const message = hasUnapplied && action !== 'discard'
+        ? `${spec.message} Unapplied text edits in the editor will also be discarded.`
+        : spec.message;
+      const ok = await confirmDialog({ ...spec, message });
+      if (!ok) return;
+    } else if (hasUnapplied) {
+      const ok = await confirmDialog({
+        title: 'Discard unapplied XML edits?',
+        message: 'Unapplied text edits in the open editor will be discarded before this action.',
+        confirmLabel: 'Discard unapplied edits',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+  }
+  await guard('Update backup draft', async () => {
+    const reply = await api.bakDraftAction(project.bak!.draft.session, action, file?.path, file?.rev, draftAnchor(project));
+    if (!sameDraftProjection(draftAnchor(project), draftAnchor(getState().project))) return;
+    setState({ drafts: {} });
+    await applyBackupDraftReply(reply);
+  });
+}
+
+export async function exportBackupDraftAsset(file: FileInfo) {
+  const destination = await saveDialog({ title: 'Export draft asset', defaultPath: fileName(file.path) });
+  if (!destination) return;
+  const result = await guard('Export draft asset', () => api.bakExportDraftAsset(file.path, file.rev, destination).then(() => true));
+  if (result) toast('success', 'Draft asset exported');
+}
+
+export async function extractBackupComponent(theme: number, component: number, alias: string) {
+  const target = await saveDialog({ title: 'Extract original component', defaultPath: `${alias}.mrc` });
+  if (!target) return;
+  const ok = await guard('Extract original component', () => api.bakExtractComponent(theme, component, target).then(() => true));
+  if (ok) toast('success', 'Extracted original component');
+}
+
+export async function exportUnmodifiedBackup(sourcePath: string, includeCompanion: boolean, opId?: string) {
+  const mode = await choiceDialog({
+    title: 'Export unmodified BAK',
+    message: 'Both methods preserve the complete backup, including opaque application data. Choose a local destination.',
+    choices: [
+      { id: 'reconstruct', label: 'Reconstruct and verify', primary: true },
+      { id: 'original', label: 'Copy original and verify' },
+    ],
+  });
+  if (mode !== 'original' && mode !== 'reconstruct') return;
+  const parent = await openDialog({ title: 'Choose a parent folder for the new backup folder', directory: true, multiple: false });
+  if (!parent || Array.isArray(parent)) return;
+  const folder = await promptDialog({
+    title: 'Name the new backup folder',
+    label: 'Folder name',
+    initial: mode === 'reconstruct' ? 'Reconstructed backup' : 'Original backup copy',
+    confirmLabel: 'Export',
+    validate: validateName,
+  });
+  if (!folder) return;
+  const excludesDraft = !!getState().project?.bak?.draft.total || Object.keys(getState().drafts).length > 0;
+  if (excludesDraft && !(await confirmDialog({
+    title: 'Export original unmodified BAK?',
+    message: 'Unmodified BAK export writes the original backup bytes and excludes all pending draft changes (modified BAK export is disabled). Use Save Draft… to keep edits in a .mtsdraft file, or export individual modified assets from Changes.',
+    confirmLabel: 'Export unmodified BAK',
+  }))) return;
+  return guard('Export unmodified BAK', () => api.bakExportUnmodified(sourcePath, parent, folder, mode, includeCompanion, opId, excludesDraft), 'Writing and verifying backup…');
+}
+
+export async function verifyBackupComponents(opId: string) {
+  const result = await guard('Verify components', () => api.bakVerifyComponents(opId), 'Verifying component integrity…');
+  const project = getState().project;
+  if (result && project?.bak) {
+    applySnapshot({ ...project, bak: { ...project.bak, modules: result.modules } });
+  }
+  return result?.integrity;
 }
 
 export async function closeProject() {
@@ -735,6 +941,16 @@ export function discardDraft(path: string) {
 export async function applyDraft(path: string): Promise<boolean> {
   const draft = getState().drafts[path];
   if (!draft) return true;
+  if (getState().project?.bak) {
+    return (await guard('Apply XML to backup draft', async () => {
+      const base = draftAnchor(getState().project);
+      const reply = await api.bakWriteXml(path, draft.baseRev, draft.text, base);
+      if (!sameDraftProjection(base, draftAnchor(getState().project))) return false;
+      discardDraft(path);
+      await applyBackupDraftReply(reply);
+      return true;
+    }, 'Validating XML…')) ?? false;
+  }
   try {
     const snapshot = await api.fileWriteText(path, draft.text, false);
     discardDraft(path);
@@ -1919,7 +2135,7 @@ export async function startMirror() {
   const name = details?.marketName ?? details?.model ?? device.model ?? device.serial;
   setState({ busy: 'Starting screen mirror…' });
   try {
-    const status = await api.mirrorStart(device.serial, `${name} · Mi Theme Studio`);
+    const status = await api.mirrorStart(device.serial, `${name} · HyperOS Theme Studio`);
     setState({ mirror: status });
     toast('success', `Mirroring ${name} in a separate window. You can use the phone from there.`);
   } catch (error) {

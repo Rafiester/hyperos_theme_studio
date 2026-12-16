@@ -1,7 +1,8 @@
 // Typed wrappers over the native commands. All file system, archive and
 // device work happens in Rust; the UI only calls these.
 import { invoke } from '@tauri-apps/api/core';
-import type { DeviceApp, TryOnResult, ConvertResult,
+import type { BackupDraftAnchor, BackupDraftReply, BackupModifiedExportPreflight, BackupModifiedExportResult } from './types';
+import type { DeviceApp, TryOnResult, ConvertResult, BackupExportMode, BackupExportResult, BackupIntegrityResult, BackupAssetInfo, BackupDraftAction, BackupPlan, BackupPlanRequest, FileInfo,
   LicenceReport,
   LocalImageData, LocalImageListing, TerminalResult,
   LicenseOutcome,
@@ -101,10 +102,49 @@ export const api = {
 
   projectNew: (title: string) => call<ProjectSnapshot>('project_new', { title }),
   projectOpen: (path: string) => call<ProjectSnapshot>('project_open', { path }),
+  bakSelectTheme: (theme: number) => call<ProjectSnapshot>('bak_select_theme', { theme }),
+  bakExtractComponent: (theme: number, component: number, destination: string) =>
+    call<void>('bak_extract_component', { theme, component, destination }),
+  bakExportUnmodified: (sourcePath: string, parent: string, folder: string, mode: BackupExportMode, includeCompanion: boolean, opId?: string, excludeDraft?: boolean) =>
+    call<BackupExportResult>('bak_export_unmodified', { sourcePath, parent, folder, mode, includeCompanion, opId, excludeDraft }),
+  bakModifiedExportPreflight: () =>
+    call<BackupModifiedExportPreflight>('bak_modified_export_preflight'),
+  bakExportModified: (
+    sourcePath: string,
+    parent: string,
+    folder: string,
+    includeCompanion: boolean,
+    includeAdjustedCompanion: boolean,
+    opId?: string,
+  ) =>
+    call<BackupModifiedExportResult>('bak_export_modified', {
+      sourcePath,
+      parent,
+      folder,
+      includeCompanion,
+      includeAdjustedCompanion,
+      opId,
+    }),
+  bakVerifyComponents: (opId: string) => call<BackupIntegrityResult>('bak_verify_components', { opId }),
+  bakFileInfo: (path: string, rev: number) => call<BackupAssetInfo>('bak_file_info', { path, rev }),
+  bakReplaceImage: (path: string, rev: number, replacement: string, base?: BackupDraftAnchor) =>
+    call<BackupDraftReply>('bak_replace_image', { path, rev, replacement, base }),
+  bakWriteXml: (path: string, rev: number, text: string, base?: BackupDraftAnchor) =>
+    call<BackupDraftReply>('bak_write_xml', { path, rev, text, base }),
+  bakDraftAction: (session: number, action: BackupDraftAction, path?: string, rev?: number, base?: BackupDraftAnchor) =>
+    call<BackupDraftReply>('bak_draft_action', { session, action, path, rev, base }),
+  bakExportDraftAsset: (path: string, rev: number, destination: string) => call<void>('bak_export_draft_asset', { path, rev, destination }),
+  bakOriginalText: (path: string, rev: number) => call<string>('bak_original_text', { path, rev }),
+  bakSaveDraft: (destination: string) => call<ProjectSnapshot>('bak_save_draft', { destination }),
+  bakOpenDraft: (path: string, source: string) => call<ProjectSnapshot>('bak_open_draft', { path, source }),
+  bakMixCatalog: (theme: number | undefined, query: string, offset: number) => call<{ files: FileInfo[]; total: number }>('bak_mix_catalog', { theme, query, offset }),
+  bakReviewPlan: (session: number, requests: BackupPlanRequest[]) => call<BackupPlan>('bak_review_plan', { session, requests }),
+  bakApplyPlan: (id: number, base?: BackupDraftAnchor) => call<BackupDraftReply>('bak_apply_plan', { id, base }),
+  bakCancelPlan: (id: number) => call<void>('bak_cancel_plan', { id }),
   projectSnapshot: () => call<ProjectSnapshot | null>('project_snapshot'),
   projectClose: () => call<void>('project_close'),
 
-  fileText: (path: string, slot: Slot = 'main') => call<TextFile>('file_text', { path, slot }),
+  fileText: (path: string, slot: Slot = 'main', rev?: number, original?: boolean) => call<TextFile>('file_text', { path, slot, rev, original }),
   fileWriteText: (path: string, text: string, allowInvalidXml = false) =>
     call<ProjectSnapshot>('file_write_text', { path, text, allowInvalidXml }),
   filesImport: (sources: string[], folder: string, policy: ConflictPolicy, names?: string[]) =>
@@ -206,7 +246,7 @@ export const api = {
   mirrorStatus: () => call<MirrorStatus>('mirror_status'),
   mirrorStart: (serial: string, title?: string) => call<MirrorStatus>('mirror_start', { serial, title }),
   mirrorStop: () => call<MirrorStatus>('mirror_stop'),
-  ninepatchInfo: (slot: Slot, path: string) => call<NinePatch>('ninepatch_info', { slot, path }),
+  ninepatchInfo: (slot: Slot, path: string, rev?: number, original?: boolean, preview?: boolean) => call<NinePatch>('ninepatch_info', { slot, path, rev, original, preview }),
   ninepatchUpdate: (path: string, update: NinePatchUpdate) => call<ProjectSnapshot>('ninepatch_update', { path, update }),
   projectSearch: (options: SearchOptions) => call<SearchResult>('project_search', { options }),
   projectReplace: (options: SearchOptions, replacement: string, targets: ReplaceTarget[], allowInvalidXml = false) =>
@@ -386,6 +426,14 @@ const RESOURCE_BASE =
 /** URL for a package resource served by the native `themeres:` protocol. */
 export function resourceUrl(slot: Slot, path: string, rev: number): string {
   return `${RESOURCE_BASE}/${slot}/${encodeURIComponent(path)}?v=${rev}`;
+}
+
+export function originalPreviewFiles(paths: string[]): Promise<FileInfo[]> {
+  return call('project_original_files', { paths });
+}
+
+export function backupProposalUrl(id: number, row: number): string {
+  return `${RESOURCE_BASE}/bak-plan/${id}/${row}`;
 }
 
 export function screenshotUrl(id: number): string {
